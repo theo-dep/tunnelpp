@@ -66,6 +66,59 @@ namespace
         int _port{ 0 };
     };
 
+    // httplib parses multipart bodies on both ContentReader overloads: hide the Content-Type
+    // while reading so the raw body reaches the receiver untouched, then restore it
+    std::string read_raw_body(const httplib::Request& req, const httplib::ContentReader& reader)
+    {
+        auto& mutable_req{ const_cast<httplib::Request&>(req) }; // NOLINT(cppcoreguidelines-pro-type-const-cast)
+        const auto content_type{ mutable_req.get_header_value("Content-Type") };
+        mutable_req.headers.erase("Content-Type");
+        std::string body;
+        reader([&body](const char* data, size_t len) {
+            body.append(data, len);
+            return true;
+        });
+        if (!content_type.empty()) {
+            mutable_req.set_header("Content-Type", content_type);
+        }
+        return body;
+    }
+
+    // echoes the raw request body back, so the test can check it arrived byte-identical
+    class RawEchoServer
+    {
+    public:
+        RawEchoServer(const RawEchoServer&) = delete;
+        RawEchoServer& operator=(const RawEchoServer&) = delete;
+        RawEchoServer(RawEchoServer&&) = delete;
+        RawEchoServer& operator=(RawEchoServer&&) = delete;
+
+        RawEchoServer()
+        {
+            _server.Post(R"((.*))", [](const httplib::Request& req, httplib::Response& res, const httplib::ContentReader& reader) {
+                res.set_content(read_raw_body(req, reader), "application/octet-stream");
+            });
+            _port = _server.bind_to_any_port("127.0.0.1");
+            _thread = std::thread([this] { _server.listen_after_bind(); });
+        }
+
+        ~RawEchoServer()
+        {
+            _server.stop();
+            _thread.join();
+        }
+
+        [[nodiscard]] int port() const
+        {
+            return _port;
+        }
+
+    private:
+        httplib::Server _server;
+        std::thread _thread;
+        int _port{ 0 };
+    };
+
     TunnelServer make_server()
     {
         tunnelpp::ServerConfig config;
@@ -230,6 +283,57 @@ TEST_CASE("e2e subdomain conflict is rejected")
     first.stop();
     first_thread.join();
     second_thread.join();
+    server.stop();
+}
+
+TEST_CASE("e2e multipart form-data POST through the tunnel")
+{
+    RawEchoServer backend;
+    auto server{ make_server() };
+    REQUIRE(server.start());
+
+    TunnelClient client{ make_client_config(server.public_port(), backend.port(), "secret", "e2e-app") };
+    std::thread client_thread{ [&] { client.run(); } };
+    REQUIRE(wait_for([&] { return client.is_registered(); }, 5));
+
+    httplib::Client http{ "127.0.0.1", server.public_port() };
+    constexpr int read_timeout_seconds{ 10 };
+    http.set_read_timeout(read_timeout_seconds, 0);
+    const httplib::Headers host{ { "Host", "e2e-app.tunnel.test" } };
+
+    constexpr std::string_view boundary{ "----tunnelpp-test-boundary" };
+    const std::string content_type{ "multipart/form-data; boundary=" + std::string{ boundary } };
+    const auto part{ [&](const std::string& headers, const std::string& content) {
+        return "--" + std::string{ boundary } + "\r\n" + headers + "\r\n" + content + "\r\n";
+    } };
+    const std::string close{ "--" + std::string{ boundary } + "--\r\n" };
+    const std::string simple{ part("Content-Disposition: form-data; name=\"title\"", "t") + part("Content-Disposition: form-data; name=\"video\"; filename=\"v.mp4\"\r\nContent-Type: video/mp4", "x") + close };
+    // fields and files interleaved, a duplicate field name and a per-part header: any reordering
+    // or dropped part header shows up as a body mismatch
+    const std::string interleaved{ part("Content-Disposition: form-data; name=\"tag\"", "a") + part("Content-Disposition: form-data; name=\"video\"; filename=\"v.mp4\"\r\nContent-Type: video/mp4\r\nX-Part-Header: custom", "x") + part("Content-Disposition: form-data; name=\"tag\"", "b") + part("Content-Disposition: form-data; name=\"title\"", "t") + close };
+
+    const auto check{ [&](const std::string& sent, const httplib::Result& res, const std::string& framing) {
+        REQUIRE(res);
+        INFO(framing + " status: " + std::to_string(res->status) + " body: " + res->body);
+        REQUIRE(res->status == 200);
+        REQUIRE(res->body == sent);
+    } };
+
+    for (const auto& sent : { simple, interleaved }) {
+        // with Content-Length framing
+        check(sent, http.Post("/api/admin/add-video", host, sent, content_type), "content-length:");
+
+        // with chunked transfer-encoding, like undici FormData
+        httplib::ContentProviderWithoutLength provider{ [&](size_t, httplib::DataSink& sink) {
+            sink.write(sent.data(), sent.size());
+            sink.done();
+            return true;
+        } };
+        check(sent, http.Post("/api/admin/add-video", host, provider, content_type), "chunked:");
+    }
+
+    client.stop();
+    client_thread.join();
     server.stop();
 }
 
