@@ -7,7 +7,6 @@
 #include <nlohmann/json.hpp>
 #include <protocol.h>
 #include <spdlog/spdlog.h>
-#include <stringutils.h>
 #include <uuid.h>
 
 #include <chrono>
@@ -193,15 +192,10 @@ namespace tunnelpp::server
         }
 
         res.status = response.status;
-        std::string content_type{ "application/octet-stream" };
         for (const auto& [key, value] : response.headers) {
-            if (lower(key) == "content-type") {
-                content_type = value;
-            } else {
-                res.set_header(key, value);
-            }
+            res.set_header(key, value);
         }
-        res.set_content(response.body, content_type);
+        res.body = response.body; // no set_content: a missing Content-Type stays missing
     }
 
     void TunnelServer::handle_ws(httplib::ws::WebSocket& ws)

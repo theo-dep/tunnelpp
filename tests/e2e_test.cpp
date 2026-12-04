@@ -10,6 +10,7 @@
 #include <chrono>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 using tunnelpp::Message;
@@ -33,6 +34,11 @@ namespace
                     res.set_content(R"({"error":"not_found"})", "application/json");
                     return;
                 }
+                if (req.target.starts_with("/empty")) {
+                    res.status = 200; // empty body, no set_content: httplib sends no Content-Type
+                    return;
+                }
+
                 const auto body = nlohmann::json{
                     { "method", req.method },
                     { "path", req.target },
@@ -223,6 +229,38 @@ TEST_CASE("e2e local responses are forwarded unchanged (assets 200, missing 404)
     REQUIRE(missing);
     REQUIRE(missing->status == 404);
     REQUIRE(nlohmann::json::parse(missing->body).at("error") == "not_found");
+
+    client.stop();
+    client_thread.join();
+    server.stop();
+}
+
+TEST_CASE("e2e response content-type is forwarded unchanged")
+{
+    EchoServer echo;
+    auto server{ make_server() };
+    REQUIRE(server.start());
+
+    TunnelClient client{ make_client_config(server.public_port(), echo.port(), "secret", "e2e-app") };
+    std::thread client_thread{ [&] { client.run(); } };
+    REQUIRE(wait_for([&] { return client.is_registered(); }, 5));
+
+    httplib::Client http{ "127.0.0.1", server.public_port() };
+    http.set_read_timeout(10, 0);
+    const httplib::Headers host{ { "Host", "e2e-app.tunnel.test" } };
+
+    const auto json{ http.Get("/hello", host) };
+    REQUIRE(json);
+    REQUIRE(json->status == 200);
+    REQUIRE(json->get_header_value("Content-Type") == "application/json");
+
+    // httplib only defaults to text/plain for a non-empty body, so an empty body carries no
+    // Content-Type: the tunnel must not invent one
+    const auto empty{ http.Get("/empty", host) };
+    REQUIRE(empty);
+    REQUIRE(empty->status == 200);
+    REQUIRE(empty->body.empty());
+    REQUIRE(empty->get_header_value("Content-Type").empty());
 
     client.stop();
     client_thread.join();

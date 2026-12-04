@@ -79,6 +79,10 @@ e.g. `/@fs/a+b/c%20d.css`): the client must forward it byte-for-byte, without re
 
 When the local service cannot be reached, the client answers with `status: 502` and a JSON error body.
 
+Response headers are forwarded unchanged: the tunnel does not add a `Content-Type` when the local service sends
+none. Limitation: the underlying HTTP library still defaults to `text/plain` when writing a non-empty body
+without a `Content-Type`, so that is what the public client receives in that case.
+
 ### `error` — both directions
 
 ```json
