@@ -58,7 +58,8 @@ The client generates a random subdomain when the user does not request one.
 ```
 
 Hop-by-hop and framing headers (`Host`, `Connection`, `Transfer-Encoding`, `Content-Length`, ...) are stripped
-by the server before forwarding. The tunnel never transforms a request: `body_b64` is the request body
+by the server before forwarding; end-to-end headers like `Accept-Encoding` are forwarded unchanged. The tunnel
+never transforms a request: `body_b64` is the request body
 byte-for-byte, whatever its `Content-Type` (including `multipart/form-data`). `path` is the raw request target (already percent-encoded by the browser,
 e.g. `/@fs/a+b/c%20d.css`): the client must forward it byte-for-byte, without re-encoding (`+` must stay `+`,
 `%20` must not become `%2520`). The client must answer with a `response` carrying the same `id` within

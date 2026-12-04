@@ -38,6 +38,7 @@ namespace
                     { "path", req.target },
                     { "body", req.body },
                     { "x_test", req.get_header_value("X-Test") },
+                    { "accept_encoding", req.get_header_value("Accept-Encoding") },
                 };
                 res.set_content(body.dump(), "application/json");
             } };
@@ -168,13 +169,14 @@ TEST_CASE("e2e http request through the tunnel")
     httplib::Client http{ "127.0.0.1", server.public_port() };
     http.set_read_timeout(10, 0);
 
-    const auto res{ http.Get("/hello?x=1", httplib::Headers{ { "Host", "e2e-app.tunnel.test" }, { "X-Test", "yes" } }) };
+    const auto res{ http.Get("/hello?x=1", httplib::Headers{ { "Host", "e2e-app.tunnel.test" }, { "X-Test", "yes" }, { "Accept-Encoding", "gzip" } }) };
     REQUIRE(res);
     REQUIRE(res->status == 200);
     const auto body = nlohmann::json::parse(res->body);
     REQUIRE(body.at("method") == "GET");
     REQUIRE(body.at("path") == "/hello?x=1");
     REQUIRE(body.at("x_test") == "yes");
+    REQUIRE(body.at("accept_encoding") == "gzip");
 
     const auto post{ http.Post("/api", httplib::Headers{ { "Host", "e2e-app.tunnel.test" } }, "payload", "text/plain") };
     REQUIRE(post);
