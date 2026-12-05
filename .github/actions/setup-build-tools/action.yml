@@ -37,13 +37,44 @@ runs:
         sudo apt-get update
         sudo apt-get install -y --allow-downgrades --reinstall ninja-build clang ${{ inputs.extra-packages }}
 
-    - name: Install LLVM via chocolatey (Windows)
-      if: runner.os == 'Windows'
+    - name: Install LLVM via chocolatey (Windows x64)
+      if: runner.os == 'Windows' && runner.arch != 'ARM64'
       shell: bash
       run: |
         # The preinstalled LLVM on windows-latest is too old for the MSVC STL
         # (STL1000: expected Clang 22+). Upgrade via chocolatey.
         choco upgrade llvm -y
         echo "C:\Program Files\LLVM\bin" >> "$GITHUB_PATH"
+
+    - name: Install ARM64 LLVM (Windows ARM64)
+      if: runner.os == 'Windows' && runner.arch == 'ARM64'
+      shell: pwsh
+      run: |
+        # chocolatey's llvm package cannot install the ARM64 build on ARM64 Windows:
+        # choco itself runs as an emulated x64 process, so its architecture probe
+        # reports X64 and it downloads the x64 MSI — whose clang targets x64 by
+        # default, conflicting with vcpkg's arm64-windows libraries at link time.
+        # Download the native ARM64 LLVM archive from the official release instead.
+        # Query choco for the exact LLVM version it ships on x64, so both arches
+        # stay in sync. LLVM >= 22 is required by the MSVC STL (STL1000).
+        # -r gives machine-readable "name|version" output.
+        $searchResult = choco search llvm --exact -r | Where-Object { $_ -match '^llvm\|' } | Select-Object -First 1
+        $llvmVersion = ($searchResult -split '\|')[1]
+        if (-not $llvmVersion) { throw "Could not determine chocolatey llvm version" }
+        Write-Host "Chocolatey llvm version: $llvmVersion"
+        $tag = "llvmorg-$llvmVersion"
+        # .tar.xz (not .tar.zst): bsdtar on the runner fails on zstd ("too much memory").
+        $url = "https://github.com/llvm/llvm-project/releases/download/$tag/clang+llvm-$llvmVersion-aarch64-pc-windows-msvc.tar.xz"
+        Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\llvm-arm64.tar.xz"
+        # The archive contains a top-level "LLVM" folder: extract to temp, then move
+        # it so the binaries land in C:\LLVM-ARM64\bin (not C:\LLVM-ARM64\LLVM\bin).
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\llvm-arm64-extract" | Out-Null
+        tar -xf "$env:TEMP\llvm-arm64.tar.xz" -C "$env:TEMP\llvm-arm64-extract"
+        # The archive's top-level folder name varies (LLVM, clang+llvm-...): move
+        # whatever single directory was extracted so bin/ lands at C:\LLVM-ARM64\bin.
+        $extracted = Get-ChildItem -Path "$env:TEMP\llvm-arm64-extract" -Directory
+        if ($extracted.Count -ne 1) { throw "Expected 1 top-level dir in archive, got $($extracted.Count)" }
+        Move-Item -Path $extracted.FullName -Destination "C:\LLVM-ARM64" -Force
+        Add-Content -Path $env:GITHUB_PATH -Value "C:\LLVM-ARM64\bin"
 
     # macOS: clang and ninja are preinstalled
