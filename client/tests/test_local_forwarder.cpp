@@ -61,6 +61,42 @@ namespace
         int _port{ 0 };
     };
 
+    class GzipServer
+    {
+    public:
+        GzipServer()
+        {
+            _server.Get("/api/refresh", [](const httplib::Request&, httplib::Response& res) {
+                res.set_header("Content-Encoding", "gzip");
+                res.set_content(compressed_body(), "application/json");
+            });
+            _port = _server.bind_to_any_port("127.0.0.1");
+            _thread = std::thread([this] { _server.listen_after_bind(); });
+        }
+
+        ~GzipServer()
+        {
+            _server.stop();
+            _thread.join();
+        }
+
+        int port() const
+        {
+            return _port;
+        }
+
+        // gzip magic bytes + payload: content does not matter, the client must not decode it
+        static std::string compressed_body()
+        {
+            return "\x1f\x8b\x08\x00hello\xde\xad\xbe\xef";
+        }
+
+    private:
+        httplib::Server _server;
+        std::thread _thread;
+        int _port{ 0 };
+    };
+
     Url local_url(int port)
     {
         Url url;
@@ -205,6 +241,15 @@ TEST_CASE("forward_to_local sends the request target bytes unchanged")
     const auto response{ forward_to_local(local_url(echo.port()), make_request("GET", "/@fs/C:/a+b/c%20d.css?x=1+2"), 5) };
     REQUIRE(response.status == 200);
     REQUIRE(nlohmann::json::parse(response.body).at("path") == "/@fs/C:/a+b/c%20d.css?x=1+2");
+}
+
+TEST_CASE("forward_to_local forwards compressed responses byte-for-byte")
+{
+    GzipServer gzip;
+    const auto response{ forward_to_local(local_url(gzip.port()), make_request("GET", "/api/refresh"), 5) };
+    REQUIRE(response.status == 200);
+    REQUIRE(response.headers.count("Content-Encoding") == 1);
+    REQUIRE(response.body == GzipServer::compressed_body());
 }
 
 TEST_CASE("forward_to_local https with self-signed certificate")

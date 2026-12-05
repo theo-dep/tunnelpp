@@ -118,6 +118,15 @@ auto-generated subdomain makes the client retry with a new random subdomain.
 Application-level keep-alive, in addition to the WebSocket protocol-level ping/pong handled by the HTTP
 library.
 
+## Limits
+
+- WebSocket frames are capped at 64 MiB (`CPPHTTPLIB_WEBSOCKET_MAX_PAYLOAD_LENGTH=67108864`, set in
+  `common/CMakeLists.txt`). The cap applies to the whole JSON text frame, so a base64-encoded body
+  (`body_b64`, ~4/3 of the raw size) must stay well below ~48 MiB. Larger requests or responses cannot
+  cross the tunnel.
+- Independently, the client's local forwarder caps a single local response at 100 MB (cpp-httplib default
+  payload max length); above that the client answers `status: 502`.
+
 ## Registration sequence
 
 ```mermaid
