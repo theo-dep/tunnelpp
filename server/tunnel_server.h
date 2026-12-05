@@ -38,7 +38,7 @@ namespace tunnelpp::server
         SessionManager& sessions();
 
     private:
-        void handle_public_request(const httplib::Request& req, httplib::Response& res);
+        void handle_public_request(const httplib::Request& req, httplib::Response& res, std::string body);
         void handle_ws(httplib::ws::WebSocket& ws);
         void handle_ws_message(const Message& message, httplib::ws::WebSocket& ws);
         static void send_ws_error(httplib::ws::WebSocket& ws, const std::string& id, const std::string& code, const std::string& detail);

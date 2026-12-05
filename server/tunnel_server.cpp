@@ -7,7 +7,6 @@
 #include <nlohmann/json.hpp>
 #include <protocol.h>
 #include <spdlog/spdlog.h>
-#include <stringutils.h>
 #include <uuid.h>
 
 #include <chrono>
@@ -16,12 +15,31 @@ namespace tunnelpp::server
 {
     static constexpr int status_ok{ 200 };
     static constexpr int status_not_found{ 404 };
+    static constexpr int status_bad_request{ 400 };
     static constexpr int status_bad_gateway{ 502 };
     static constexpr int status_gateway_timeout{ 504 };
     static constexpr int ping_interval_seconds{ 15 };
     static constexpr int ws_read_timeout_seconds{ 10 };
     static constexpr int https_port{ 443 };
     static constexpr int http_port{ 80 };
+
+    // httplib parses multipart/form-data bodies into req.form on both ContentReader overloads:
+    // hide the Content-Type while reading so the raw body reaches the receiver untouched, then
+    // restore it. The cast is safe: httplib owns req in a non-const stack frame.
+    static bool read_raw_body(const httplib::Request& req, const httplib::ContentReader& reader, std::string& body)
+    {
+        auto& mutable_req{ const_cast<httplib::Request&>(req) }; // NOLINT(cppcoreguidelines-pro-type-const-cast)
+        const auto content_type{ mutable_req.get_header_value("Content-Type") };
+        mutable_req.headers.erase("Content-Type");
+        const bool ok{ reader([&body](const char* data, size_t len) {
+            body.append(data, len);
+            return true;
+        }) };
+        if (!content_type.empty()) {
+            mutable_req.set_header("Content-Type", content_type);
+        }
+        return ok;
+    }
 
     static void set_json(httplib::Response& res, int status, const std::string& body)
     {
@@ -53,12 +71,20 @@ namespace tunnelpp::server
             handle_ws(ws);
         });
         const auto catch_all{ [this](const httplib::Request& req, httplib::Response& res) {
-            handle_public_request(req, res);
+            handle_public_request(req, res, req.body);
+        } };
+        const auto catch_all_with_reader{ [this](const httplib::Request& req, httplib::Response& res, const httplib::ContentReader& reader) {
+            std::string body;
+            if (!read_raw_body(req, reader, body)) {
+                res.status = status_bad_request;
+                return;
+            }
+            handle_public_request(req, res, std::move(body));
         } };
         _public_server->Get(R"((.*))", catch_all);
-        _public_server->Post(R"((.*))", catch_all);
-        _public_server->Put(R"((.*))", catch_all);
-        _public_server->Patch(R"((.*))", catch_all);
+        _public_server->Post(R"((.*))", catch_all_with_reader);
+        _public_server->Put(R"((.*))", catch_all_with_reader);
+        _public_server->Patch(R"((.*))", catch_all_with_reader);
         _public_server->Delete(R"((.*))", catch_all);
         _public_server->Options(R"((.*))", catch_all);
     }
@@ -124,7 +150,7 @@ namespace tunnelpp::server
         return url;
     }
 
-    void TunnelServer::handle_public_request(const httplib::Request& req, httplib::Response& res)
+    void TunnelServer::handle_public_request(const httplib::Request& req, httplib::Response& res, std::string body)
     {
         if (req.method == "GET" && req.path == "/" && host_without_port(req.get_header_value("Host")) == _config.domain) {
             set_json(res, status_ok, nlohmann::json{ { "name", "tunnelpp" }, { "version", TUNNELPP_VERSION } }.dump());
@@ -144,7 +170,7 @@ namespace tunnelpp::server
         message.method = req.method;
         message.path = req.target;
         message.headers = filter_tunnel_headers(req.headers);
-        message.body = req.body;
+        message.body = std::move(body);
 
         const auto pending{ _pending.add(message.id, session->ws()) };
         if (!session->send(encode_message(message))) {
@@ -166,15 +192,10 @@ namespace tunnelpp::server
         }
 
         res.status = response.status;
-        std::string content_type{ "application/octet-stream" };
         for (const auto& [key, value] : response.headers) {
-            if (lower(key) == "content-type") {
-                content_type = value;
-            } else {
-                res.set_header(key, value);
-            }
+            res.set_header(key, value);
         }
-        res.set_content(response.body, content_type);
+        res.body = response.body; // no set_content: a missing Content-Type stays missing
     }
 
     void TunnelServer::handle_ws(httplib::ws::WebSocket& ws)

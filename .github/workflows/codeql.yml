@@ -41,9 +41,9 @@ jobs:
         uses: actions/checkout@v7
 
       # Setup steps must run before codeql-action/init so the build is intercepted
-      - name: Install Ninja and Clang
+      - name: Set up build tools (Ninja + Clang/LLVM)
         if: matrix.language == 'c-cpp'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build clang
+        uses: ./.github/actions/setup-build-tools
 
       - name: Set up vcpkg (NuGet binary cache)
         if: matrix.language == 'c-cpp'
@@ -119,4 +119,3 @@ jobs:
           # (a dash makes it fall back to the default ../results and fail)
           sarif_file: sarif-results
           category: "/language:${{ matrix.language }}"
-

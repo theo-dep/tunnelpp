@@ -58,7 +58,9 @@ The client generates a random subdomain when the user does not request one.
 ```
 
 Hop-by-hop and framing headers (`Host`, `Connection`, `Transfer-Encoding`, `Content-Length`, ...) are stripped
-by the server before forwarding. `path` is the raw request target (already percent-encoded by the browser,
+by the server before forwarding; end-to-end headers like `Accept-Encoding` are forwarded unchanged. The tunnel
+never transforms a request: `body_b64` is the request body
+byte-for-byte, whatever its `Content-Type` (including `multipart/form-data`). `path` is the raw request target (already percent-encoded by the browser,
 e.g. `/@fs/a+b/c%20d.css`): the client must forward it byte-for-byte, without re-encoding (`+` must stay `+`,
 `%20` must not become `%2520`). The client must answer with a `response` carrying the same `id` within
 `TUNNELPP_REQUEST_TIMEOUT` seconds (default 30).
@@ -76,6 +78,10 @@ e.g. `/@fs/a+b/c%20d.css`): the client must forward it byte-for-byte, without re
 ```
 
 When the local service cannot be reached, the client answers with `status: 502` and a JSON error body.
+
+Response headers are forwarded unchanged: the tunnel does not add a `Content-Type` when the local service sends
+none. Limitation: the underlying HTTP library still defaults to `text/plain` when writing a non-empty body
+without a `Content-Type`, so that is what the public client receives in that case.
 
 ### `error` — both directions
 

@@ -33,6 +33,9 @@ instructions.
 - Do not add dependencies (`vcpkg.json`, `client/npm/package.json`) without asking.
 - Edit `package.json` files only through npm (`npm install`, `npm pkg ...`) and `vcpkg.json` only through the vcpkg CLI — never by hand.
 - Format only the files you changed (`just format <files>`), never the whole repository.
+- Install the git hooks once per clone: `pre-commit install --hook-type pre-commit --hook-type commit-msg`
+  (`.pre-commit-config.yaml`: clang-format, gitleaks secret scan, conventional-commit check, hadolint,
+  markdownlint). Run them manually with `pre-commit run --all-files`.
 - To lint C++, run `clang-tidy` directly with a compile-commands database, on the changed files only:
   `just tidy <files>` (uses `build/clang-lint`). Never run the full lint build locally, it is very slow.
 - CI (`.github/workflows/`) runs the same builds, tests and lints: keep it green. See `.github/AGENTS.md`

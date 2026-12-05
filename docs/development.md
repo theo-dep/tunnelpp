@@ -6,6 +6,7 @@
 - a [vcpkg](https://github.com/microsoft/vcpkg) checkout, with the `VCPKG_ROOT` environment variable pointing
   to it
 - [just](https://github.com/casey/just) (optional, for the shorthand commands)
+- [pre-commit](https://pre-commit.com) (git hooks, see below)
 
 Dependencies (cpp-httplib, nlohmann-json, spdlog, Catch2, argparse, OpenSSL) are managed by vcpkg in manifest
 mode (`vcpkg.json`).
@@ -23,6 +24,19 @@ mode (`vcpkg.json`).
 | clang-format on changed files | `just format common/base64.cpp` |
 
 Binaries are written to `build/<preset>/<Config>/` (multi-config generator).
+
+## Git hooks
+
+Install the pre-commit hooks once per clone:
+
+```sh
+pre-commit install --hook-type pre-commit --hook-type commit-msg
+```
+
+They run on every commit (`.pre-commit-config.yaml`): clang-format on the changed C++ files, gitleaks (secret
+scan), a conventional-commit check on the message, hadolint on the Dockerfile, markdownlint on Markdown files,
+plus the usual whitespace/EOF/large-file fixes. Run them manually over the whole repository with
+`pre-commit run --all-files`.
 
 ## CMake presets
 

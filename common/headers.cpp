@@ -10,7 +10,7 @@ namespace tunnelpp
 {
     httplib::Headers filter_tunnel_headers(const httplib::Headers& headers)
     {
-        constexpr std::array<std::string_view, 12> excluded{
+        constexpr std::array<std::string_view, 11> excluded{
             "host",
             "connection",
             "keep-alive",
@@ -22,7 +22,6 @@ namespace tunnelpp
             "transfer-encoding",
             "upgrade",
             "content-length",
-            "accept-encoding",
         };
         httplib::Headers result;
         for (const auto& [key, value] : headers) {

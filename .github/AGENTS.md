@@ -20,7 +20,7 @@ workflows, composite actions, Dependabot configuration.
 Two jobs:
 
 - **build-test** — 3-OS matrix (`ubuntu-latest`, `windows-latest`, `macos-latest`)
-  - Installs Ninja + Clang (Linux via apt, Windows via `C:\Program Files\LLVM\bin`, macOS preinstalled)
+  - Installs Ninja + Clang (Linux via apt, Windows via chocolatey (`choco install llvm`, LLVM 23+), macOS preinstalled)
   - Configures with the `clang-test` preset (tests + ASan/UBSan sanitizers)
   - Builds in Debug, runs `ctest`
   - `fail-fast: false`: a failure on one OS does not cancel the others
@@ -200,12 +200,20 @@ git push origin 'refs/notes/semantic-release-*'
 | `docker` | `/server` | weekly | `chore(deps)` | no |
 
 vcpkg uses `fix(deps)` because C++ dependency updates often include security fixes (OpenSSL, httplib, etc.) that warrant a patch release. All other ecosystems use `chore(deps)` and never trigger a version bump. Example messages:
+
 - `fix(deps): bump openssl from 3.3.0 to 3.3.1`
 - `chore(deps): bump actions/checkout from 4 to 5`
 
 The root `npm` ecosystem ignores semver-major updates of `conventional-changelog-conventionalcommits`: v10 needs
 `conventional-changelog-writer@9` while semantic-release 25 ships writer@8 (see the pitfall above). Remove the
 `ignore` rule once semantic-release bundles writer@9+.
+
+## Composite action: `setup-build-tools`
+
+`.github/actions/setup-build-tools/action.yml` — used by `ci.yml` (build-test + lint), `release.yml` (build), `coverage.yml` and `codeql.yml` (c-cpp).
+
+- Installs Ninja + Clang per OS: `apt` on Linux, `choco install llvm -y` on Windows (the preinstalled LLVM on `windows-latest` is too old for the MSVC STL — STL1000 requires Clang 22+), nothing on macOS (preinstalled)
+- Inputs: `pin-amd64-baseline` (release build: pins the baseline amd64 apt variant so ubuntu-26.04's amd64v3 libc6-dev does not mark binaries x86-64-v3), `extra-packages` (extra apt packages, e.g. `clang-tidy` for lint, `zip libc6-dev` for release)
 
 ## Composite action: `setup-vcpkg`
 
