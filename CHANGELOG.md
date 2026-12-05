@@ -1,3 +1,11 @@
+## [0.1.0-alpha.11](https://github.com/theo-dep/tunnelpp/compare/v0.1.0-alpha.10...v0.1.0-alpha.11) (2026-12-05)
+
+### Bug Fixes
+
+* **common:** forwards accept-encoding to the local service ([769e81c](https://github.com/theo-dep/tunnelpp/commit/769e81c0e89a642cae55a5f785a1bd8cdff4e61b))
+* **server:** does not invent a content-type for responses ([33933c7](https://github.com/theo-dep/tunnelpp/commit/33933c7c71e26ec2beed7b5beec6368c7b5b0cd2))
+* **server:** forwards request bodies byte-for-byte ([5ab1553](https://github.com/theo-dep/tunnelpp/commit/5ab1553385898123ee73693e620cb77348424394))
+
 ## [0.1.0-alpha.10](https://github.com/theo-dep/tunnelpp/compare/v0.1.0-alpha.9...v0.1.0-alpha.10) (2026-11-15)
 
 ### Bug Fixes
