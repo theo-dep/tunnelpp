@@ -200,6 +200,7 @@ git push origin 'refs/notes/semantic-release-*'
 | `docker` | `/server` | weekly | `chore(deps)` | no |
 
 vcpkg uses `fix(deps)` because C++ dependency updates often include security fixes (OpenSSL, httplib, etc.) that warrant a patch release. All other ecosystems use `chore(deps)` and never trigger a version bump. Example messages:
+
 - `fix(deps): bump openssl from 3.3.0 to 3.3.1`
 - `chore(deps): bump actions/checkout from 4 to 5`
 

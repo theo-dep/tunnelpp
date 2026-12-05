@@ -119,4 +119,3 @@ jobs:
           # (a dash makes it fall back to the default ../results and fail)
           sarif_file: sarif-results
           category: "/language:${{ matrix.language }}"
-

@@ -1,0 +1,3 @@
+ignored:
+  # Pinning apt package versions is brittle; the base image already tracks the distro.
+  - DL3008
