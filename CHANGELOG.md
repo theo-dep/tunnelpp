@@ -1,3 +1,10 @@
+## [0.1.0-alpha.12](https://github.com/theo-dep/tunnelpp/compare/v0.1.0-alpha.11...v0.1.0-alpha.12) (2026-12-05)
+
+### Bug Fixes
+
+* **client:** forward compressed responses byte-for-byte instead of 502 ([9b7643b](https://github.com/theo-dep/tunnelpp/commit/9b7643beda7e3e715939855da0611df3d7cc43ad)), closes [#40](https://github.com/theo-dep/tunnelpp/issues/40)
+* **client:** pin follow_location and compress off on the local forwarder ([9322964](https://github.com/theo-dep/tunnelpp/commit/9322964296b8904c3e59d295877317a0043fea00))
+
 ## [0.1.0-alpha.11](https://github.com/theo-dep/tunnelpp/compare/v0.1.0-alpha.10...v0.1.0-alpha.11) (2026-12-05)
 
 ### Bug Fixes
