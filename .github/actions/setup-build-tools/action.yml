@@ -1,0 +1,49 @@
+name: Set up build tools (Ninja + Clang/LLVM)
+description: >-
+  Installs Ninja and Clang on every OS: apt on Linux, chocolatey on Windows
+  (LLVM >= 22 is required by the MSVC STL on windows-latest, the preinstalled
+  LLVM is too old — STL1000), nothing on macOS (clang and ninja are preinstalled).
+
+inputs:
+  pin-amd64-baseline:
+    description: >-
+      Pin the baseline amd64 apt variant and reinstall the toolchain from it.
+      The ubuntu-26.04 runners enable the amd64v3 variant, whose libc6-dev marks
+      every linked binary x86-64-v3 via its crt1.o note.
+    required: false
+    default: 'false'
+  extra-packages:
+    description: Additional apt packages to install on Linux (e.g. "zip libc6-dev", "clang-tidy")
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install Ninja and Clang (Linux)
+      if: runner.os == 'Linux' && inputs.pin-amd64-baseline != 'true'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build clang ${{ inputs.extra-packages }}
+
+    - name: Install Ninja and Clang, amd64 baseline (Linux)
+      if: runner.os == 'Linux' && inputs.pin-amd64-baseline == 'true'
+      shell: bash
+      run: |
+        # The amd64v3 libc6-dev on ubuntu-26.04 runners marks every linked binary x86-64-v3 via
+        # its crt1.o note: pin the baseline amd64 variant and reinstall the toolchain from it.
+        echo 'APT::Architecture-Variants "amd64";' | sudo tee /etc/apt/apt.conf.d/99-amd64-baseline
+        sudo apt-get update
+        sudo apt-get install -y --allow-downgrades --reinstall ninja-build clang ${{ inputs.extra-packages }}
+
+    - name: Install LLVM via chocolatey (Windows)
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        # The preinstalled LLVM on windows-latest is too old for the MSVC STL
+        # (STL1000: expected Clang 22+). Upgrade via chocolatey.
+        choco upgrade llvm -y
+        echo "C:\Program Files\LLVM\bin" >> "$GITHUB_PATH"
+
+    # macOS: clang and ninja are preinstalled
