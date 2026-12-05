@@ -23,6 +23,10 @@ namespace tunnelpp::client
         // request.path is the raw req.target from the tunnel server (already percent-encoded by
         // the browser): send it as-is, httplib's default re-encoding would turn '+' into '%2B'
         client.set_path_encode(false);
+        // the tunnel must forward compressed responses byte-for-byte (the browser decodes them):
+        // httplib would otherwise fail with "Unsupported Content-Encoding" on gzip/br/zstd since
+        // the client is not built with decompression support
+        client.set_decompress(false);
         if (local.scheme == "https") {
             // local services usually serve https with a self-signed certificate
             client.enable_server_certificate_verification(false);
