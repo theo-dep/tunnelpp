@@ -21,9 +21,10 @@ runs:
     - name: Setup Node.js
       uses: actions/setup-node@v7
       with:
-        node-version: '22'
+        node-version: '26'
 
-    # npm OIDC trusted publishing requires npm CLI >= 11.5.1; Node 22 bundles npm 10.x
+    # npm OIDC trusted publishing requires npm CLI >= 11.5.1; Node 26 already bundles
+    # npm 11+, this pins npm@11 explicitly so the requirement cannot regress.
     - name: Upgrade npm (npmjs trusted publishing)
       if: inputs.registry == 'npmjs'
       shell: bash
@@ -36,7 +37,7 @@ runs:
       if: inputs.registry == 'github'
       uses: actions/setup-node@v7
       with:
-        node-version: '22'
+        node-version: '26'
         registry-url: 'https://npm.pkg.github.com/'
 
     # client/npm/package.json has no version in the repo (single source of truth: version.txt,
