@@ -27,6 +27,11 @@ namespace tunnelpp::client
         // httplib would otherwise fail with "Unsupported Content-Encoding" on gzip/br/zstd since
         // the client is not built with decompression support
         client.set_decompress(false);
+        // explicit no-ops today (httplib defaults), pinned so a future httplib upgrade cannot
+        // silently make the client follow local redirects or compress request bodies: the tunnel
+        // must forward requests and responses transparently, byte-for-byte
+        client.set_follow_location(false);
+        client.set_compress(false);
         if (local.scheme == "https") {
             // local services usually serve https with a self-signed certificate
             client.enable_server_certificate_verification(false);
