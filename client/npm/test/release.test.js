@@ -61,7 +61,7 @@ test("release pipeline generates the integrity manifest and commits it in the re
   // assets as artifacts + manifest via write-manifest.js) -> semantic-release (commits
   // client/npm/assets.txt) -> publish-assets (uploads the binaries to the release)
   assert.match(releaseYml, /^ {2}release-check:/m, "release-check job missing");
-  assert.match(releaseYml, /semantic-release --dry-run/, "release-check must dry-run semantic-release");
+  assert.match(releaseYml, /semanticRelease\(\{ dryRun: true \}\)/, "release-check must dry-run semantic-release via the Node API");
   assert.match(releaseYml, /^ {2}build:/m, "build job missing");
   assert.match(releaseYml, /write-manifest\.js/, "build/semantic-release must generate assets.txt");
   assert.match(releaseYml, /^ {2}publish-assets:/m, "publish-assets job missing");

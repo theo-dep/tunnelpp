@@ -52,7 +52,7 @@ commit can contain the sha-256 manifest of the built assets):
 
 - **release-check** — runs on every push to `main`, publishes nothing
   - Mints a GitHub App installation token (`actions/create-github-app-token@v3`, repo variable `APP_CLIENT_ID` + secret `APP_PRIVATE_KEY`) so the dry-run's verify steps and tag fetch work
-  - `npx semantic-release --dry-run` and parses the log (`The next release version is <version>`; absent when there are no relevant changes)
+  - `semanticRelease({ dryRun: true })` via the Node API (not the CLI log): resolves to `false` when there are no relevant changes, otherwise `result.nextRelease.version`
   - Outputs `shouldRelease` (true/false) and `nextVersion` for downstream jobs
 
 - **build** — 11-target matrix, only when `shouldRelease == 'true'`
@@ -172,7 +172,7 @@ Pitfalls (each one has broken CI once):
 
 - Plugin templates receive `{ branch, lastRelease, nextRelease }` — use `${nextRelease.version}`, never `${version}` (the `@semantic-release/git` commit message crashes with `ReferenceError: version is not defined` otherwise)
 - `conventional-changelog-conventionalcommits` must stay on v9 (`^9.3.1`): v10 requires `conventional-changelog-writer@9`, but `@semantic-release/changelog@7` / `release-notes-generator@14` ship writer@8 (handlebars `helper-missing` crash when rendering notes)
-- `--dry-run` skips `prepare`/`publish`, so it does not exercise the plugins' write steps: before changing `release.config.js`, test each plugin step (`exec`, `git`, `changelog`, `npm`) individually in a scratch clone, and run the full `--dry-run` for the version calculation. The `release-check` job parses the next version from the dry-run log line `The next release version is <version>` (emitted by semantic-release's `get-next-version.js`; in dry-run the CLI exit code stays 0 whether or not a release is needed — do not rely on the exit code, grep the log)
+- `--dry-run` skips `prepare`/`publish`, so it does not exercise the plugins' write steps: before changing `release.config.js`, test each plugin step (`exec`, `git`, `changelog`, `npm`) individually in a scratch clone, and run the full `--dry-run` for the version calculation. The `release-check` job calls the Node API (`semanticRelease({ dryRun: true })`) and reads `result.nextRelease.version` — do not scrape the CLI log, its wording is not a stable interface
 - Binary paths: with Ninja Multi-Config every exe is under a `<Config>` segment (see the table in the Release section above). The Windows `Package` step once copied `build/clang/client/tunnelpp-client.exe` without `Release/` and failed with `Cannot find path '...build\clang\client\tunnelpp-client.exe'`
 
 ### GitHub App (bot) authentication
