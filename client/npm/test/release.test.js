@@ -51,3 +51,34 @@ test("package.json os/cpu lists match the asset map (npm blocks install per os/c
   const combos = pkg.os.flatMap((os) => pkg.cpu.map((cpu) => `${os}-${cpu}`)).sort();
   assert.deepEqual(Object.keys(assets).sort(), combos);
 });
+
+test("release pipeline generates the integrity manifest and commits it in the release commit", () => {
+  const releaseYml = fs.readFileSync(
+    path.join(repoRoot, ".github", "workflows", "release.yml"),
+    "utf8",
+  );
+  // option B pipeline: release-check (dry-run, next version) -> build (on the push commit,
+  // assets as artifacts + manifest via write-manifest.js) -> semantic-release (commits
+  // client/npm/assets.txt) -> publish-assets (uploads the binaries to the release)
+  assert.match(releaseYml, /^ {2}release-check:/m, "release-check job missing");
+  assert.match(releaseYml, /semanticRelease\(\{ dryRun: true \}\)/, "release-check must dry-run semantic-release via the Node API");
+  assert.match(releaseYml, /^ {2}build:/m, "build job missing");
+  assert.match(releaseYml, /write-manifest\.js/, "build/semantic-release must generate assets.txt");
+  assert.match(releaseYml, /^ {2}publish-assets:/m, "publish-assets job missing");
+  assert.match(releaseYml, /action-gh-release@v3/, "publish-assets must upload the binaries");
+  // the release commit carries the manifest next to version.txt + CHANGELOG.md
+  const releaseConfig = fs.readFileSync(path.join(repoRoot, "release.config.js"), "utf8");
+  assert.ok(
+    releaseConfig.includes("'client/npm/assets.txt'"),
+    "release.config.js must commit client/npm/assets.txt in the release commit",
+  );
+});
+
+test("every asset of the map is covered by the manifest naming scheme", () => {
+  // write-manifest.js hashes every file of dist/; the client assets are named
+  // tunnelpp-client-<target>.<ext> by the packaging steps (checked above), so every
+  // entry of the assets map lands in assets.txt at release time.
+  for (const [key, asset] of Object.entries(assets)) {
+    assert.match(asset, /^tunnelpp-client-[a-z0-9-]+\.(tar\.gz|zip)$/, `bad asset name for ${key}`);
+  }
+});

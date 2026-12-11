@@ -4,7 +4,8 @@ npm distribution of the tunnelpp client: expose a local HTTP service on a public
 tunnelpp server.
 
 The package downloads the prebuilt `tunnelpp-client` binary for your platform at install time (from the
-GitHub releases of this repository) and exposes it as a CLI and a small JS API.
+GitHub releases of this repository), verifies its sha-256 against the integrity manifest (`assets.txt`)
+committed in the release, and exposes the binary as a CLI and a small JS API.
 
 ## CLI
 

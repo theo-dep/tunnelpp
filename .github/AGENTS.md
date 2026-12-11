@@ -47,18 +47,34 @@ Two jobs:
 
 ### Release (`release.yml`)
 
-Two phases:
+Pipeline (in order — the build must run **before** the real semantic-release so the release
+commit can contain the sha-256 manifest of the built assets):
 
-- **semantic-release** — runs on every push to `main`
-  - Mints a GitHub App installation token (`actions/create-github-app-token@v3`, repo variable `APP_CLIENT_ID` + secret `APP_PRIVATE_KEY`): the release commit/tag push and the GitHub release are authenticated as the app bot (e.g. `semantic-release-bot[bot]`), a bypass actor of the `main` ruleset — no personal PAT
+- **release-check** — runs on every push to `main`, publishes nothing
+  - Mints a GitHub App installation token (`actions/create-github-app-token@v3`, repo variable `APP_CLIENT_ID` + secret `APP_PRIVATE_KEY`) so the dry-run's verify steps and tag fetch work
+  - `semanticRelease({ dryRun: true })` via the Node API (not the CLI log): resolves to `false` when there are no relevant changes, otherwise `result.nextRelease.version`
+  - Outputs `shouldRelease` (true/false) and `nextVersion` for downstream jobs
+
+- **build** — 11-target matrix, only when `shouldRelease == 'true'`
+  - Checks out the **triggering commit** (the release tag does not exist yet) and writes `nextVersion` into `version.txt` locally without committing (CMake reads it at configure time; semantic-release commits it in the release commit)
+  - Release build with the `clang` preset (no sanitizers) — details below
+  - Uploads `dist/*` as a per-target GitHub artifact (`assets-<target>`): the GitHub release does not exist yet, so the binaries transit as artifacts
+  - A failed build ⇒ no release at all (semantic-release waits for the whole matrix)
+
+- **semantic-release** — only when `shouldRelease == 'true'`, after the `build` matrix
+  - Mints the GitHub App token (repo variable `APP_CLIENT_ID` + secret `APP_PRIVATE_KEY`): the release commit/tag push and the GitHub release are authenticated as the app bot (e.g. `semantic-release-bot[bot]`), a bypass actor of the `main` ruleset — no personal PAT
+  - Downloads the `assets-*` artifacts into `dist/` and generates `client/npm/assets.txt` (sha-256 of every release asset, sha256sum format) with `node client/npm/scripts/write-manifest.js dist client/npm/assets.txt` — pure Node, no `sha256sum` dependency on Windows
   - Installs semantic-release from the root `package.json` (`npm ci`) and analyzes commits since the last tag (`release.config.js`)
-  - If `feat`, `fix` or `perf` commits are found: bumps the version in `version.txt` (`@semantic-release/exec`, the single source of truth), updates `CHANGELOG.md`, commits with `[skip ci]`, creates tag `v{version}`, pushes, and creates a GitHub release with the changelog
+  - If `feat`, `fix` or `perf` commits are found: bumps the version in `version.txt` (`@semantic-release/exec`, the single source of truth), updates `CHANGELOG.md`, commits `version.txt` + `CHANGELOG.md` + `client/npm/assets.txt` with `[skip ci]`, creates tag `v{version}`, pushes, and creates a GitHub release with the changelog
   - Outputs `released` (true/false) and `version` for downstream jobs
   - Version rules: `feat` → minor bump (0.x.y → 0.x+1.0), `fix`/`perf` → patch bump (0.x.y → 0.x.y+1). `chore`, `docs`, `ci`, etc. do not trigger a release.
 
-- **publish-npm / publish-npmjs** — only run when `released == 'true'`, after the `build`
-  matrix (the npm wrapper's `install` script downloads the release assets at install time, so
-  publishing must wait for them)
+- **publish-assets** — only when `released == 'true'`, after `semantic-release` and `build`
+  - Downloads the `assets-*` artifacts and uploads `dist/*` to the GitHub release (`softprops/action-gh-release@v3`, tag `v{version}`)
+
+- **publish-npm / publish-npmjs** — only run when `released == 'true'`, after `publish-assets`
+  (the npm wrapper's `install` script downloads the release assets at install time — and
+  verifies their sha-256 against the shipped `assets.txt` — so publishing must wait for them)
   - Check out the release tag `v{version}`, then delegate to the local composite action
     `.github/actions/publish-npm`: setup Node 22, optional npm upgrade, registry config,
     `client/npm/package.json` carries no version in the repo (the action sets it with
@@ -76,7 +92,7 @@ Two phases:
     (repository `theo-dep/tunnelpp`, workflow file `release.yml` — npm authorizes the workflow
     that triggers the run). Provenance is attested automatically.
 
-- **publish-docker** — only runs when `released == 'true'`, after the `build` matrix
+- **publish-docker** — only runs when `released == 'true'`, after `publish-assets`
   - Checks out the release tag `v{version}`
   - QEMU + Buildx, multi-arch (`linux/amd64`, `linux/arm64`)
   - The `server/Dockerfile` packages the release binary (downloaded from the GitHub release, matched to
@@ -88,8 +104,7 @@ Two phases:
   - `provenance: false` + `sbom: false`: attestation manifests are pushed by digest without platform, GHCR lists them as untagged `unknown/unknown` entries
   - GHA cache (`cache-from`/`cache-to` type=gha, mode=max)
 
-- **build** — 11-target matrix, only runs when `released == 'true'`
-  - Checks out the release tag `v{version}`
+- **build** (details, matrix above) — checks out the triggering commit, not a tag
   - Release build with the `clang` preset (no sanitizers)
   - Linux x64 builds force the x86-64 baseline (the Ubuntu 26.04 toolchain targets x86-64-v3 by
     default, which makes binaries refuse to start on CPUs without AVX2), in two places:
@@ -111,7 +126,8 @@ Two phases:
     without AVX2 even when the code itself is baseline
   - Packages as `.zip` (Windows, exe + the vcpkg runtime DLLs from `build/clang/vcpkg_installed/*/bin/`,
     required at runtime — the win32 build links vcpkg dynamically) or `.tar.gz` (others)
-  - Uploads binaries to the GitHub release created by semantic-release
+  - Uploads `dist/*` as a per-target artifact (`assets-<target>`); the actual upload to the
+    GitHub release happens in **publish-assets** once the release exists
   - The supported platform list lives in 5 places that must stay in sync: this matrix (one base target
     per platform-arch), `client/npm/scripts/install.js` (asset map), `docs/client.md`,
     `client/npm/README.md` ("Supported platforms") and `server/Dockerfile` (linux x64/arm64 asset names).
@@ -149,14 +165,14 @@ The C/C++ SARIF is filtered before upload: the `analyze` step writes it locally 
 - **Commit analyzer**: conventional commits; only `feat` (minor), `fix`/`perf` (patch) trigger a release
 - **Changelog**: `CHANGELOG.md`; only `feat`/`fix`/`perf` commits are listed, all other types are hidden
 - **Version source**: `version.txt` is the single source of truth, bumped by `@semantic-release/exec` (`echo "${nextRelease.version}" > version.txt`). `CMakeLists.txt` reads it at configure time and strips the prerelease suffix for `project(tunnelpp VERSION ...)`; `vcpkg.json` and `client/npm/package.json` carry no version in the repo (the `publish-npm` job sets the latter at publish time)
-- **Release commit**: `@semantic-release/git` commits `version.txt` + `CHANGELOG.md` with `chore(release): ${nextRelease.version} [skip ci]` — the `[skip ci]` prevents re-triggering all workflows on the version-bump commit
+- **Release commit**: `@semantic-release/git` commits `version.txt` + `CHANGELOG.md` + `client/npm/assets.txt` with `chore(release): ${nextRelease.version} [skip ci]` — the `[skip ci]` prevents re-triggering all workflows on the version-bump commit. `client/npm/assets.txt` is the sha-256 integrity manifest of the release assets (sha256sum format, verifiable with `sha256sum -c`), generated by the `semantic-release` job from the build artifacts via `client/npm/scripts/write-manifest.js` before the run; the npm wrapper's `install.js` verifies each downloaded archive against it
 - **GitHub release**: `@semantic-release/github`
 
 Pitfalls (each one has broken CI once):
 
 - Plugin templates receive `{ branch, lastRelease, nextRelease }` — use `${nextRelease.version}`, never `${version}` (the `@semantic-release/git` commit message crashes with `ReferenceError: version is not defined` otherwise)
 - `conventional-changelog-conventionalcommits` must stay on v9 (`^9.3.1`): v10 requires `conventional-changelog-writer@9`, but `@semantic-release/changelog@7` / `release-notes-generator@14` ship writer@8 (handlebars `helper-missing` crash when rendering notes)
-- `--dry-run` skips `prepare`/`publish`, so it does not exercise the plugins' write steps: before changing `release.config.js`, test each plugin step (`exec`, `git`, `changelog`, `npm`) individually in a scratch clone, and run the full `--dry-run` for the version calculation
+- `--dry-run` skips `prepare`/`publish`, so it does not exercise the plugins' write steps: before changing `release.config.js`, test each plugin step (`exec`, `git`, `changelog`, `npm`) individually in a scratch clone, and run the full `--dry-run` for the version calculation. The `release-check` job calls the Node API (`semanticRelease({ dryRun: true })`) and reads `result.nextRelease.version` — do not scrape the CLI log, its wording is not a stable interface
 - Binary paths: with Ninja Multi-Config every exe is under a `<Config>` segment (see the table in the Release section above). The Windows `Package` step once copied `build/clang/client/tunnelpp-client.exe` without `Release/` and failed with `Cannot find path '...build\clang\client\tunnelpp-client.exe'`
 
 ### GitHub App (bot) authentication

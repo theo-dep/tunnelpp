@@ -17,37 +17,32 @@ env:
   # where mono/nuget is available, disabled (clear) on runners where mono is not installable
 
 jobs:
-  semantic-release:
-    name: semantic-release
+  # First pass, nothing is published: compute whether a release is needed and the next
+  # version via the semantic-release Node API (dry-run). The build needs the
+  # version (CMake reads version.txt at configure time) and the release commit needs the
+  # built assets' sha-256 hashes, so the build must run BEFORE the real semantic-release.
+  release-check:
+    name: release-check
     runs-on: ubuntu-latest
     outputs:
-      released: ${{ steps.sr.outputs.released }}
-      version: ${{ steps.sr.outputs.version }}
+      shouldRelease: ${{ steps.sr.outputs.shouldRelease }}
+      nextVersion: ${{ steps.sr.outputs.nextVersion }}
     steps:
-      # GitHub App token: the release commit/tag push and the GitHub release are
-      # authenticated as the app bot (e.g. semantic-release-bot[bot]), which must be a
-      # bypass actor of the `main` ruleset — no personal PAT (RELEASE_PAT) involved.
+      # GitHub App token: same as the semantic-release job, the dry-run still runs the
+      # verify steps and fetches the tags with the persisted git credential.
       - uses: actions/create-github-app-token@v3
         id: app-token
         with:
           client-id: ${{ vars.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           permission-contents: write
-          # @semantic-release/github comments on the PRs/issues included in the release
           permission-pull-requests: write
           permission-issues: write
 
-      # Checkout with the app token: the persisted git credential (http extraheader) is
-      # used by semantic-release's push, so the release commit is pushed as the bot.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
-
-      - name: Set git config
-        run: |
-          git config user.name "semantic-release-bot[bot]"
-          git config user.email "semantic-release-bot[bot]@users.noreply.github.com"
 
       - uses: actions/setup-node@v7
         with:
@@ -56,135 +51,33 @@ jobs:
       - name: Install semantic-release
         run: npm ci
 
-      - name: Semantic release
+      - name: Semantic release (dry-run, Node API)
         id: sr
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          before=$(git describe --tags --abbrev=0 2>/dev/null || echo "none")
-          npx semantic-release
-          after=$(git describe --tags --abbrev=0 2>/dev/null || echo "none")
-          if [ "$before" != "$after" ]; then
-            echo "released=true" >> "$GITHUB_OUTPUT"
-            echo "version=${after#v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "released=false" >> "$GITHUB_OUTPUT"
-          fi
+          # Node API instead of scraping the CLI log: resolves to false (no release needed)
+          # or to an object whose nextRelease.version is the version that would be released.
+          node --input-type=module -e '
+          import semanticRelease from "semantic-release";
+          import fs from "node:fs";
+          const result = await semanticRelease({ dryRun: true });
+          if (result) {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `shouldRelease=true\nnextVersion=${result.nextRelease.version}\n`);
+          } else {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "shouldRelease=false\n");
+          }
+          '
 
-  # Both npm jobs run after the `build` matrix: client/npm's install script downloads the
-  # release assets at install time, so the package must not be published before they exist.
-  publish-npm:
-    name: publish-npm
-    needs: [semantic-release, build]
-    if: needs.semantic-release.outputs.released == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write # GitHub Packages npm registry
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: v${{ needs.semantic-release.outputs.version }}
-
-      # GitHub Packages is authenticated with the job's GITHUB_TOKEN (NODE_AUTH_TOKEN)
-      - name: Publish @theo-dep/tunnelpp to GitHub Packages
-        uses: ./.github/actions/publish-npm
-        with:
-          version: ${{ needs.semantic-release.outputs.version }}
-          registry: github
-          auth-token: ${{ secrets.GITHUB_TOKEN }}
-
-  # npmjs uses trusted publishing: no npm token in secrets, npm >= 11.5.1 exchanges the
-  # job's OIDC token for short-lived registry credentials; provenance is automatic.
-  # Requires a Trusted Publisher configured on npmjs.com (repository + workflow file
-  # release.yml) — and the package must exist there first (manual one-time publish).
-  publish-npmjs:
-    name: publish-npmjs
-    needs: [semantic-release, build]
-    if: needs.semantic-release.outputs.released == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write # OIDC for npm trusted publishing + provenance
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: v${{ needs.semantic-release.outputs.version }}
-
-      - name: Publish @theo-dep/tunnelpp to npmjs
-        uses: ./.github/actions/publish-npm
-        with:
-          version: ${{ needs.semantic-release.outputs.version }}
-          registry: npmjs
-
-  # Tags checked out at v{version} (not the triggering push): GITHUB_REF is still refs/heads/main,
-  # so metadata-action's type=semver cannot match. Tags are computed from the release version instead.
-  # provenance/sbom are disabled: their attestation manifests are pushed by digest without platform
-  # (GHCR lists them as untagged unknown/unknown entries).
-  # The Dockerfile packages the release binary (downloaded by build-arg VERSION) instead of
-  # compiling: it needs the "build" matrix assets to be uploaded to the release first.
-  publish-docker:
-    name: publish-docker
-    needs: [semantic-release, build]
-    if: needs.semantic-release.outputs.released == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: v${{ needs.semantic-release.outputs.version }}
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Compute image tags
-        id: tags
-        env:
-          VERSION: ${{ needs.semantic-release.outputs.version }}
-        run: |
-          set -euo pipefail
-          tags="ghcr.io/theo-dep/tunnelpp:${VERSION}"
-          # Prereleases (0.1.0-alpha.1) only get the full version tag:
-          # rolling tags (0.1, latest) are reserved for stable releases.
-          if [[ "$VERSION" != *"-"* ]]; then
-            tags="${tags},ghcr.io/theo-dep/tunnelpp:${VERSION%.*},ghcr.io/theo-dep/tunnelpp:latest"
-          fi
-          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: server/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          build-args: |
-            VERSION=${{ needs.semantic-release.outputs.version }}
-          tags: ${{ steps.tags.outputs.tags }}
-          labels: |
-            org.opencontainers.image.title=tunnelpp
-            org.opencontainers.image.description=Tunnelpp server image
-            org.opencontainers.image.version=${{ needs.semantic-release.outputs.version }}
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: false
-          sbom: false
-
+  # The release tag does not exist yet at this point: check out the triggering commit and
+  # write the next version into version.txt locally (not committed — semantic-release
+  # commits it in the release commit). Binaries transit as GitHub artifacts to the
+  # semantic-release and publish-assets jobs, which run before the GitHub release exists.
   build:
     name: build (${{ matrix.target }})
-    needs: semantic-release
-    if: needs.semantic-release.outputs.released == 'true'
+    needs: release-check
+    if: needs.release-check.outputs.shouldRelease == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -211,8 +104,12 @@ jobs:
           - { os: windows-2022, target: win32-x64-win2022 }
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: v${{ needs.semantic-release.outputs.version }}
+
+      # Local only (no commit): CMake reads version.txt at configure time so the binaries
+      # embed the version being released; semantic-release commits it in the release commit.
+      - name: Write next version locally
+        shell: bash
+        run: echo "${{ needs.release-check.outputs.nextVersion }}" > version.txt
 
       - name: Set up build tools (Ninja + Clang/LLVM)
         uses: ./.github/actions/setup-build-tools
@@ -285,8 +182,215 @@ jobs:
           tar -czf "$GITHUB_WORKSPACE/dist/tunnelpp-client-$TARGET.tar.gz" -C build/clang/client/Release tunnelpp-client
           tar -czf "$GITHUB_WORKSPACE/dist/tunnelpp-server-$TARGET.tar.gz" -C build/clang/server/Release tunnelpp-server
 
+      # The GitHub release does not exist yet (semantic-release runs after this matrix):
+      # keep the archives as artifacts for the semantic-release (manifest) and
+      # publish-assets (upload) jobs.
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: assets-${{ matrix.target }}
+          path: dist/*
+          retention-days: 1
+
+  # Real release: generate the assets integrity manifest from the build artifacts, then
+  # commit version.txt + CHANGELOG.md + client/npm/assets.txt, tag v{version} and create
+  # the GitHub release (release.config.js). If any build failed, no release happens.
+  semantic-release:
+    name: semantic-release
+    needs: [release-check, build]
+    if: needs.release-check.outputs.shouldRelease == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.sr.outputs.released }}
+      version: ${{ steps.sr.outputs.version }}
+    steps:
+      # GitHub App token: the release commit/tag push and the GitHub release are
+      # authenticated as the app bot (e.g. semantic-release-bot[bot]), which must be a
+      # bypass actor of the `main` ruleset — no personal PAT (RELEASE_PAT) involved.
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          # @semantic-release/github comments on the PRs/issues included in the release
+          permission-pull-requests: write
+          permission-issues: write
+
+      # Checkout with the app token: the persisted git credential (http extraheader) is
+      # used by semantic-release's push, so the release commit is pushed as the bot.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Set git config
+        run: |
+          git config user.name "semantic-release-bot[bot]"
+          git config user.email "semantic-release-bot[bot]@users.noreply.github.com"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Install semantic-release
+        run: npm ci
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: assets-*
+          path: dist
+          merge-multiple: true
+
+      # sha-256 manifest of every release asset, committed in the release commit by
+      # @semantic-release/git and shipped in the npm package (install.js verifies the
+      # downloaded archive against it). Pure Node: no sha256sum dependency (Windows).
+      - name: Generate the assets integrity manifest
+        shell: bash
+        run: node client/npm/scripts/write-manifest.js dist client/npm/assets.txt
+
+      - name: Semantic release
+        id: sr
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          before=$(git describe --tags --abbrev=0 2>/dev/null || echo "none")
+          npx semantic-release
+          after=$(git describe --tags --abbrev=0 2>/dev/null || echo "none")
+          if [ "$before" != "$after" ]; then
+            echo "released=true" >> "$GITHUB_OUTPUT"
+            echo "version=${after#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "released=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The binaries are uploaded to the GitHub release only now that it exists.
+  publish-assets:
+    name: publish-assets
+    needs: [semantic-release, build]
+    if: needs.semantic-release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: assets-*
+          path: dist
+          merge-multiple: true
+
       - name: Upload to release
         uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           tag_name: v${{ needs.semantic-release.outputs.version }}
+
+  # The npm jobs run after publish-assets: client/npm's install script downloads the
+  # release assets at install time, so the package must not be published before they exist.
+  publish-npm:
+    name: publish-npm
+    needs: [semantic-release, publish-assets]
+    if: needs.semantic-release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # GitHub Packages npm registry
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.semantic-release.outputs.version }}
+
+      # GitHub Packages is authenticated with the job's GITHUB_TOKEN (NODE_AUTH_TOKEN)
+      - name: Publish @theo-dep/tunnelpp to GitHub Packages
+        uses: ./.github/actions/publish-npm
+        with:
+          version: ${{ needs.semantic-release.outputs.version }}
+          registry: github
+          auth-token: ${{ secrets.GITHUB_TOKEN }}
+
+  # npmjs uses trusted publishing: no npm token in secrets, npm >= 11.5.1 exchanges the
+  # job's OIDC token for short-lived registry credentials; provenance is automatic.
+  # Requires a Trusted Publisher configured on npmjs.com (repository + workflow file
+  # release.yml) — and the package must exist there first (manual one-time publish).
+  publish-npmjs:
+    name: publish-npmjs
+    needs: [semantic-release, publish-assets]
+    if: needs.semantic-release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC for npm trusted publishing + provenance
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.semantic-release.outputs.version }}
+
+      - name: Publish @theo-dep/tunnelpp to npmjs
+        uses: ./.github/actions/publish-npm
+        with:
+          version: ${{ needs.semantic-release.outputs.version }}
+          registry: npmjs
+
+  # Tags checked out at v{version} (not the triggering push): GITHUB_REF is still refs/heads/main,
+  # so metadata-action's type=semver cannot match. Tags are computed from the release version instead.
+  # provenance/sbom are disabled: their attestation manifests are pushed by digest without platform
+  # (GHCR lists them as untagged unknown/unknown entries).
+  # The Dockerfile packages the release binary (downloaded by build-arg VERSION) instead of
+  # compiling: it needs the "publish-assets" job to have uploaded the assets to the release first.
+  publish-docker:
+    name: publish-docker
+    needs: [semantic-release, publish-assets]
+    if: needs.semantic-release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.semantic-release.outputs.version }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: tags
+        env:
+          VERSION: ${{ needs.semantic-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          tags="ghcr.io/theo-dep/tunnelpp:${VERSION}"
+          # Prereleases (0.1.0-alpha.1) only get the full version tag:
+          # rolling tags (0.1, latest) are reserved for stable releases.
+          if [[ "$VERSION" != *"-"* ]]; then
+            tags="${tags},ghcr.io/theo-dep/tunnelpp:${VERSION%.*},ghcr.io/theo-dep/tunnelpp:latest"
+          fi
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ needs.semantic-release.outputs.version }}
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.title=tunnelpp
+            org.opencontainers.image.description=Tunnelpp server image
+            org.opencontainers.image.version=${{ needs.semantic-release.outputs.version }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+          sbom: false
