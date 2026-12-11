@@ -18,7 +18,7 @@ env:
 
 jobs:
   # First pass, nothing is published: compute whether a release is needed and the next
-  # version (dry-run logs "The next release version is <version>"). The build needs the
+  # version via the semantic-release Node API (dry-run). The build needs the
   # version (CMake reads version.txt at configure time) and the release commit needs the
   # built assets' sha-256 hashes, so the build must run BEFORE the real semantic-release.
   release-check:
@@ -51,22 +51,24 @@ jobs:
       - name: Install semantic-release
         run: npm ci
 
-      - name: Semantic release (dry-run)
+      - name: Semantic release (dry-run, Node API)
         id: sr
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          set -o pipefail
-          log=$(npx semantic-release --dry-run 2>&1)
-          echo "$log"
-          version=$(echo "$log" | grep -oE 'next release version is [0-9][^ ]*' | head -1 | sed 's/.* //')
-          if [ -n "$version" ]; then
-            echo "shouldRelease=true" >> "$GITHUB_OUTPUT"
-            echo "nextVersion=${version}" >> "$GITHUB_OUTPUT"
-          else
-            echo "shouldRelease=false" >> "$GITHUB_OUTPUT"
-          fi
+          # Node API instead of scraping the CLI log: resolves to false (no release needed)
+          # or to an object whose nextRelease.version is the version that would be released.
+          node --input-type=module -e '
+          import semanticRelease from "semantic-release";
+          import fs from "node:fs";
+          const result = await semanticRelease({ dryRun: true });
+          if (result) {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `shouldRelease=true\nnextVersion=${result.nextRelease.version}\n`);
+          } else {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "shouldRelease=false\n");
+          }
+          '
 
   # The release tag does not exist yet at this point: check out the triggering commit and
   # write the next version into version.txt locally (not committed — semantic-release
