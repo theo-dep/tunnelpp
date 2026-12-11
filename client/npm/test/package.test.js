@@ -18,6 +18,8 @@ test("package metadata is consistent", () => {
   assert.equal(pkg.bin["tunnelpp-client"], "bin/tunnelpp-client.js");
   assert.ok(fs.existsSync(path.join(pkgDir, pkg.bin["tunnelpp-client"])), "bin entry must exist");
   assert.ok(fs.existsSync(path.join(pkgDir, pkg.main)), "main entry must exist");
+  assert.ok(pkg.files.includes("assets.txt"), "assets.txt (integrity manifest) must be published");
+  assert.ok(pkg.files.includes("scripts"), "scripts/ (install.js) must be published");
   for (const entry of pkg.files) {
     if (entry === "vendor") continue; // created by the install script, not in the repo
     assert.ok(fs.existsSync(path.join(pkgDir, entry)), `files entry missing on disk: ${entry}`);

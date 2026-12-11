@@ -16,12 +16,6 @@
         "install": "node scripts/install.js",
         "test": "node --test \"test/*.test.js\""
     },
-    "files": [
-        "bin",
-        "scripts",
-        "index.js",
-        "vendor"
-    ],
     "engines": {
         "node": ">=16"
     },
@@ -33,5 +27,12 @@
     "cpu": [
         "x64",
         "arm64"
+    ],
+    "files": [
+        "bin",
+        "scripts",
+        "index.js",
+        "assets.txt",
+        "vendor"
     ]
 }

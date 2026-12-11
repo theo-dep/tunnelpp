@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 "use strict";
 
+const crypto = require("crypto");
 const fs = require("fs");
 const https = require("https");
 const path = require("path");
 const zlib = require("zlib");
 
 const pkg = require("../package.json");
+const { readManifest } = require("./read-manifest");
+const { sha256File } = require("./write-manifest");
 
 const assets = {
   "linux-x64": "tunnelpp-client-linux-x64.tar.gz",
@@ -116,6 +119,34 @@ function extract(archivePath, destDir) {
   }
 }
 
+const defaultManifestPath = path.join(__dirname, "..", "assets.txt");
+
+function loadManifest(manifestPath) {
+  let text;
+  try {
+    text = fs.readFileSync(manifestPath, "utf8");
+  } catch {
+    throw new Error(`integrity manifest not found: ${manifestPath}`);
+  }
+  return readManifest(text);
+}
+
+// The release workflow commits the sha-256 of every release asset in assets.txt
+// (shipped in this package): refuse to install an archive that does not match it.
+async function verifyAsset(archivePath, asset, manifest) {
+  const expected = manifest[asset];
+  if (!expected) {
+    throw new Error(`asset ${asset} has no sha-256 entry in the integrity manifest (assets.txt)`);
+  }
+  const actual = await sha256File(archivePath);
+  if (
+    actual.length !== expected.length ||
+    !crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected))
+  ) {
+    throw new Error(`sha-256 mismatch for ${asset}: expected ${expected}, got ${actual}`);
+  }
+}
+
 function download(url, dest, redirects) {
   return new Promise((resolve, reject) => {
     https
@@ -165,11 +196,16 @@ async function main(options = {}) {
   if (fs.existsSync(binaryPath)) {
     return;
   }
+  const manifest = options.manifest || loadManifest(options.manifestPath || defaultManifestPath);
   fs.mkdirSync(vendorDir, { recursive: true });
   console.log(`@theo-dep/tunnelpp: downloading ${url}`);
   await download(url, archivePath, 0);
-  extract(archivePath, vendorDir);
-  fs.rmSync(archivePath, { force: true });
+  try {
+    await verifyAsset(archivePath, asset, manifest);
+    extract(archivePath, vendorDir);
+  } finally {
+    fs.rmSync(archivePath, { force: true });
+  }
   if (process.platform !== "win32") {
     fs.chmodSync(binaryPath, 0o755);
   }
@@ -186,4 +222,13 @@ if (require.main === module) {
   });
 }
 
-module.exports = { assets, download, extract, extractTarGz, extractZip, main };
+module.exports = {
+  assets,
+  download,
+  extract,
+  extractTarGz,
+  extractZip,
+  loadManifest,
+  verifyAsset,
+  main,
+};

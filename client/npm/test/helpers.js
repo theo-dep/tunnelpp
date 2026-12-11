@@ -63,6 +63,23 @@ async function resolveReleaseVersion(repo, asset, preferredVersion) {
   throw new Error(`no release of ${repo} ships ${asset} (v${preferredVersion} included)`);
 }
 
+function fetchText(url) {
+  return new Promise((resolve, reject) => {
+    https
+      .get(url, { headers: { "User-Agent": "tunnelpp-npm-test" } }, (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode} for ${url}`));
+          return;
+        }
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+      })
+      .on("error", reject);
+  });
+}
+
 function tmpdir() {
   // realpath: on macOS os.tmpdir() is /var/... (symlink) while Node resolves module
   // __dirname to /private/var/... — paths must be compared on the same form
@@ -137,4 +154,4 @@ function buildZip(entries) {
   return Buffer.concat([...locals, centralDir, eocd]);
 }
 
-module.exports = { buildTarGz, buildZip, tmpdir, resolveReleaseVersion };
+module.exports = { buildTarGz, buildZip, tmpdir, resolveReleaseVersion, fetchText };

@@ -8,16 +8,39 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 
-const { assets } = require("../scripts/install.js");
-const { tmpdir, resolveReleaseVersion } = require("./helpers");
+const { assets, download } = require("../scripts/install.js");
+const { MANIFEST_HEADER } = require("../scripts/write-manifest.js");
+const { tmpdir, resolveReleaseVersion, fetchText } = require("./helpers");
 
 const repoRoot = path.join(__dirname, "..", "..", "..");
 const pkgDir = path.join(__dirname, "..");
 const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
+
+// The manifest committed in the release tag; for releases predating the integrity
+// manifest, reproduce what the release workflow would have committed (the sha-256 of
+// the release asset), so the packed package always ships a valid assets.txt.
+async function resolveManifest(repo, version, asset, dir) {
+  try {
+    return await fetchText(
+      `https://raw.githubusercontent.com/${repo}/v${version}/client/npm/assets.txt`,
+    );
+  } catch {
+    console.log(`assets.txt missing at v${version}: computing it from the release asset`);
+    const archivePath = path.join(dir, asset);
+    await download(
+      `https://github.com/${repo}/releases/download/v${version}/${asset}`,
+      archivePath,
+      0,
+    );
+    const hash = crypto.createHash("sha256").update(fs.readFileSync(archivePath)).digest("hex");
+    return `${MANIFEST_HEADER}\n${hash}  ${asset}\n`;
+  }
+}
 
 function run(cmd, args, options) {
   const r = spawnSync(cmd, args, {
@@ -55,6 +78,10 @@ test(
       const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8"));
       pkgJson.version = version;
       fs.writeFileSync(pkgJsonPath, JSON.stringify(pkgJson, null, 2) + "\n");
+      // ship the release's integrity manifest in the packed package (the repo only holds
+      // the placeholder until the first release commits the real assets.txt)
+      const manifest = await resolveManifest(repo, version, assets[key], dir);
+      fs.writeFileSync(path.join(pkgCopy, "assets.txt"), manifest);
       const pack = run(npmBin, ["pack", "--pack-destination", dir], { cwd: pkgCopy });
       const tarball = path.join(dir, pack.stdout.trim().split("\n").pop());
       assert.ok(fs.existsSync(tarball), `tarball not found: ${tarball}`);
@@ -75,6 +102,12 @@ test(
         process.platform === "win32" ? "tunnelpp-client.exe" : "tunnelpp-client";
       const binaryPath = path.join(installed, "vendor", binaryName);
       assert.ok(fs.existsSync(binaryPath), "vendor binary missing after npm install");
+      // the install script verified the download against this manifest (it would have
+      // failed otherwise): it must be shipped in the package
+      assert.ok(
+        fs.existsSync(path.join(installed, "assets.txt")),
+        "assets.txt integrity manifest missing from the installed package",
+      );
       assert.ok(
         fs.existsSync(path.join(consumer, "node_modules", ".bin", "tunnelpp-client")),
         "bin shim missing in node_modules/.bin",
