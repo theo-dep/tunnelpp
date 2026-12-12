@@ -1,3 +1,9 @@
+## [0.1.0-alpha.13](https://github.com/theo-dep/tunnelpp/compare/v0.1.0-alpha.12...v0.1.0-alpha.13) (2026-12-12)
+
+### Features
+
+* **client:** check tunnelpp-client assets with sha-256 ([421cdf3](https://github.com/theo-dep/tunnelpp/commit/421cdf3d5708ddff496b57bcbf9967b6206a1a7e))
+
 ## [0.1.0-alpha.12](https://github.com/theo-dep/tunnelpp/compare/v0.1.0-alpha.11...v0.1.0-alpha.12) (2026-12-05)
 
 ### Bug Fixes
