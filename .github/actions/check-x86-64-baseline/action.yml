@@ -17,16 +17,24 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        march="$(jq -r '.[].command' "${{ inputs.build-dir }}/compile_commands.json" | grep -o -- '-march=[^ "]*' | sort -u)"
+        march="$(jq -r '.[] | (.command // (.arguments | join(" ")))' "${{ inputs.build-dir }}/compile_commands.json" | grep -o -- '-march=[^ "]*' | sort -u)"
         echo "compile -march flags: ${march}"
         [ "${march}" = "-march=x86-64" ]
         # Sequential scan is as fast as a parallel one here (172s vs 166s measured): the cost is
         # disassembling the large sanitizer-instrumented Debug objects, not CPU parallelism.
-        if find "${{ inputs.build-dir }}" -name '*.o' -path '*CMakeFiles*' -exec objdump -d {} + | grep -qE '%(y|z)mm'; then
+        # *Sanitize* paths (e.g. compiler-rt runtime objects) are excluded: not project code,
+        # may legitimately use AVX even in a baseline build.
+        if find "${{ inputs.build-dir }}" -name '*.o' -path '*CMakeFiles*' -not -path '*Sanitize*' -exec objdump -d {} + | grep -qE '%(y|z)mm'; then
           echo "project objects contain AVX/AVX2 (ymm/zmm) instructions: not x86-64 baseline" >&2
           exit 1
         fi
-        for bin in "${{ inputs.build-dir }}"/server/*/tunnelpp-server "${{ inputs.build-dir }}"/client/*/tunnelpp-client; do
+        shopt -s nullglob
+        bins=("${{ inputs.build-dir }}"/server/*/tunnelpp-server "${{ inputs.build-dir }}"/client/*/tunnelpp-client)
+        if [ "${#bins[@]}" -eq 0 ]; then
+          echo "no tunnelpp-server/tunnelpp-client binary found under ${{ inputs.build-dir }}" >&2
+          exit 1
+        fi
+        for bin in "${bins[@]}"; do
           notes="$(readelf -nW "$bin")"
           echo "$notes" | grep 'x86 ISA needed' || true
           if echo "$notes" | grep -qE 'x86 ISA needed:.*x86-64-v[2-9]'; then
