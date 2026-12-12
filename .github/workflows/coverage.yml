@@ -1,8 +1,7 @@
 name: Coverage
 
 on:
-  push:
-    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -11,6 +10,8 @@ permissions:
   packages: write
 
 env:
+  # minimum line coverage (%) enforced by the Coverage gate step; repo variable, default 80
+  COVERAGE_GATE_MIN: ${{ vars.COVERAGE_GATE_MIN || '80' }}
   VCPKG_ROOT: ${{ github.workspace }}/.vcpkg
   VCPKG_EXE: ${{ github.workspace }}/.vcpkg/vcpkg
   VCPKG_NUGET_FEED_URL: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
@@ -55,6 +56,17 @@ jobs:
           -object build/coverage/tests/Debug/e2e_tests
           --instr-profile=build/coverage.profdata
           -ignore-filename-regex='vcpkg_installed|/usr/|build/|tests/'
+          | tee build/coverage-report.txt
+
+      # MR gate: fail the job if the aggregate line coverage (column 10 of the TOTAL row of
+      # `llvm-cov report`) is below COVERAGE_GATE_MIN (repo variable, default 80) — same role as
+      # simple-video-cms's `coverage gate`, since GitHub's built-in "Restrict code coverage" rule
+      # requires the paid Code Quality product
+      - name: Coverage gate
+        run: |
+          pct=$(awk '/^TOTAL/ {gsub(/%/, "", $10); print $10}' build/coverage-report.txt)
+          echo "line coverage: ${pct}% (minimum: ${COVERAGE_GATE_MIN}%)"
+          awk -v p="$pct" -v min="$COVERAGE_GATE_MIN" 'BEGIN { exit (p+0 < min+0) ? 1 : 0 }'
 
       - name: HTML report
         run: >-

@@ -25,13 +25,13 @@
     "engines": {
         "node": ">=16"
     },
+    "cpu": [
+        "x64",
+        "arm64"
+    ],
     "os": [
         "linux",
         "darwin",
         "win32"
-    ],
-    "cpu": [
-        "x64",
-        "arm64"
     ]
 }

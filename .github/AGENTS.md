@@ -7,8 +7,8 @@ workflows, composite actions, Dependabot configuration.
 
 | Workflow | File | Trigger | Purpose |
 |---|---|---|---|
-| CI | `workflows/ci.yml` | push to `main`, PR | Multi-OS build + tests, clang-tidy lint |
-| Coverage | `workflows/coverage.yml` | push to `main`, manual | LLVM coverage report (artifact) |
+| CI | `workflows/ci.yml` | PR, manual | Multi-OS build + tests, clang-tidy lint |
+| Coverage | `workflows/coverage.yml` | PR, manual | LLVM coverage report (artifact) |
 | Docs | `workflows/docs.yml` | push to `main` (path-filtered), manual | Build MkDocs and deploy GitHub Pages |
 | Release | `workflows/release.yml` | push to `main` | Semantic-release (conventional commits): binaries, npm package (GitHub Packages + npmjs), Docker image |
 | CodeQL | `workflows/codeql.yml` | push/PR to `main`, weekly | Code scanning (C++, JavaScript/TypeScript) |
@@ -31,11 +31,17 @@ Two jobs:
 
 ### Coverage (`coverage.yml`)
 
-- Linux only, manual or push to `main`
+- Linux only, on PR or manual (no `push: main` trigger: `main` is protected, only the semantic-release bot pushes to it)
 - Configures with `clang-test` + `-DTUNNELPP_BUILD_COVERAGE=ON` in `build/coverage`
 - Runs tests with `LLVM_PROFILE_FILE`, merges with `llvm-profdata`
 - Generates a text report (`llvm-cov report`) and HTML (`llvm-cov show`)
 - Excludes `vcpkg_installed/`, `/usr/`, `build/` from the report
+- **Coverage gate**: fails the job if the aggregate line coverage (column 10 of the TOTAL row of
+  `llvm-cov report`) is below `COVERAGE_GATE_MIN` (repo variable, default 80) — same role as
+  simple-video-cms's
+  `coverage gate`. GitHub's built-in "Restrict code coverage" rule is NOT used: it requires the
+  paid Code Quality product. Make the `Coverage / coverage` check a required status check in the
+  ruleset to block merging below the threshold
 - Uploads the `coverage-report` artifact (HTML + profdata)
 
 ### Docs (`docs.yml`)
@@ -88,7 +94,7 @@ Two phases:
   - `provenance: false` + `sbom: false`: attestation manifests are pushed by digest without platform, GHCR lists them as untagged `unknown/unknown` entries
   - GHA cache (`cache-from`/`cache-to` type=gha, mode=max)
 
-- **build** — 11-target matrix, only runs when `released == 'true'`
+- **build** — 9-target matrix, only runs when `released == 'true'`
   - Checks out the release tag `v{version}`
   - Release build with the `clang` preset (no sanitizers)
   - Linux x64 builds force the x86-64 baseline (the Ubuntu 26.04 toolchain targets x86-64-v3 by
