@@ -240,7 +240,7 @@ The root `npm` ecosystem ignores semver-major updates of `conventional-changelog
 `.github/actions/setup-build-tools/action.yml` — used by `ci.yml` (build-test + lint), `release.yml` (build), `coverage.yml` and `codeql.yml` (c-cpp).
 
 - Installs Ninja + Clang per OS: `apt` on Linux, `choco install llvm -y` on Windows (the preinstalled LLVM on `windows-latest` is too old for the MSVC STL — STL1000 requires Clang 22+), nothing on macOS (preinstalled)
-- Inputs: `pin-amd64-baseline` (release build and ci.yml build-test on ubuntu-latest: clears the apt architecture-variant list with `#clear` in a `zz-` file so ubuntu-26.04's amd64v3 libc6-dev does not mark binaries x86-64-v3 — `"amd64"` is not a valid variant value and is ignored by apt; then reinstalls the toolchain from the baseline amd64 builds and asserts `crt1.o` is baseline), `extra-packages` (extra apt packages, e.g. `clang-tidy` for lint, `zip libc6-dev` for release)
+- Inputs: `pin-amd64-baseline` (release linux x64 targets and ci.yml build-test on ubuntu-latest, x86-64 Linux runners only — the pin step is guarded by `runner.arch == 'X64'`, the plain install runs otherwise: clears the apt architecture-variant list with `#clear` in a `zz-` file so ubuntu-26.04's amd64v3 libc6-dev does not mark binaries x86-64-v3 — `"amd64"` is not a valid variant value and is ignored by apt; then reinstalls the toolchain from the baseline amd64 builds and asserts `crt1.o` is baseline), `extra-packages` (extra apt packages, e.g. `clang-tidy` for lint, `zip libc6-dev` for release)
 
 ## Composite action: `check-x86-64-baseline`
 

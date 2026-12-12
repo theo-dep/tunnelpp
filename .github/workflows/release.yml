@@ -110,7 +110,9 @@ jobs:
       - name: Set up build tools (Ninja + Clang/LLVM)
         uses: ./.github/actions/setup-build-tools
         with:
-          pin-amd64-baseline: true
+          # Same condition as the baseline check below and as ci.yml's ubuntu-latest job:
+          # the amd64v3 apt variant only exists on x86-64 linux runners.
+          pin-amd64-baseline: ${{ matrix.target == 'linux-x64' || matrix.target == 'linux-x64-ubuntu24' }}
           extra-packages: zip libc6-dev
 
       - name: Set up vcpkg (NuGet binary cache)
