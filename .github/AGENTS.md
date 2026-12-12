@@ -21,6 +21,9 @@ Two jobs:
 
 - **build-test** — 3-OS matrix (`ubuntu-latest`, `windows-latest`, `macos-latest`)
   - Installs Ninja + Clang (Linux via apt, Windows via chocolatey (`choco install llvm`, LLVM 23+), macOS preinstalled)
+  - On `ubuntu-latest` (linux x64): `pin-amd64-baseline: true` so the job builds with the same
+    baseline amd64 apt variant as the release, then runs `check-x86-64-baseline` on
+    `build/clang-test` after `ctest` — an ISA regression fails on the PR, not at release time
   - Configures with the `clang-test` preset (tests + ASan/UBSan sanitizers)
   - Builds in Debug, runs `ctest`
   - `fail-fast: false`: a failure on one OS does not cancel the others
@@ -127,7 +130,8 @@ commit can contain the sha-256 manifest of the built assets):
   - On Linux, the job pins the baseline `amd64` apt variant before installing the toolchain: the
     ubuntu-26.04 runner enables the `amd64v3` variant, whose `libc6-dev` marks every linked binary
     x86-64-v3 via its `crt1.o` note (the linker merges GNU property notes)
-  - A `Check x86-64 baseline (linux x64)` step fails the linux x64 builds if a compile command drops
+  - A `Check x86-64 baseline (linux x64)` step (the shared `check-x86-64-baseline` action, also run
+    by `ci.yml` build-test) fails the linux x64 builds if a compile command drops
     `-march=x86-64`, a project object contains ymm/zmm code, or a linked binary's GNU property note
     (`readelf -nW`) requires more than the baseline — glibc refuses to start such binaries on CPUs
     without AVX2 even when the code itself is baseline
@@ -160,7 +164,7 @@ of `build/clang/...` (same layout otherwise).
   - `c-cpp` with `build-mode: manual`: autobuild cannot work (the CMake configure needs vcpkg), so the job installs Ninja + Clang, sets up vcpkg (mandatory binary cache) and builds with the `clang` preset (`cmake --preset clang`, `cmake --build --preset clang-debug`) after `codeql-action/init` so the compilation is intercepted
   - `javascript-typescript` with `build-mode: none`: no build step (`client/npm/` wrapper, `release.config.js`)
 
-The C/C++ SARIF is filtered before upload: the `analyze` step writes it locally (`output` + `upload: false`), a Python step drops every result whose location is under `build/`, `.vcpkg/` or `vcpkg_installed/` (dependency code that ends up under the CodeQL trace: port sources built from source at configure time when the NuGet cache misses — the Ubuntu 26.04 runners cannot install mono, so the cache is off — and installed headers included by the project build), and `upload-sarif` publishes what is left. Filtering the SARIF is the only reliable mechanism: the `paths-ignore` config-file filter is not applied to compiled languages built manually, only to `build-mode: none`. Note the `upload-sarif` input is `sarif_file` (underscore) — a dash silently falls back to the default `../results` and fails the upload.
+The C/C++ SARIF is filtered before upload: the `analyze` step writes it locally (`output` + `upload: false`), a Python step drops every result whose location is under `build/`, `.vcpkg/` or `vcpkg_installed/` (dependency code that ends up under the CodeQL trace: port sources built from source at configure time when the NuGet cache misses — e.g. when mono cannot be installed on the runner and the cache is off — and installed headers included by the project build), and `upload-sarif` publishes what is left. Filtering the SARIF is the only reliable mechanism: the `paths-ignore` config-file filter is not applied to compiled languages built manually, only to `build-mode: none`. Note the `upload-sarif` input is `sarif_file` (underscore) — a dash silently falls back to the default `../results` and fails the upload.
 
 ## Semantic release configuration
 
@@ -236,7 +240,14 @@ The root `npm` ecosystem ignores semver-major updates of `conventional-changelog
 `.github/actions/setup-build-tools/action.yml` — used by `ci.yml` (build-test + lint), `release.yml` (build), `coverage.yml` and `codeql.yml` (c-cpp).
 
 - Installs Ninja + Clang per OS: `apt` on Linux, `choco install llvm -y` on Windows (the preinstalled LLVM on `windows-latest` is too old for the MSVC STL — STL1000 requires Clang 22+), nothing on macOS (preinstalled)
-- Inputs: `pin-amd64-baseline` (release build: pins the baseline amd64 apt variant so ubuntu-26.04's amd64v3 libc6-dev does not mark binaries x86-64-v3), `extra-packages` (extra apt packages, e.g. `clang-tidy` for lint, `zip libc6-dev` for release)
+- Inputs: `pin-amd64-baseline` (release build and ci.yml build-test on ubuntu-latest: clears the apt architecture-variant list with `#clear` in a `zz-` file so ubuntu-26.04's amd64v3 libc6-dev does not mark binaries x86-64-v3 — `"amd64"` is not a valid variant value and is ignored by apt; then reinstalls the toolchain from the baseline amd64 builds and asserts `crt1.o` is baseline), `extra-packages` (extra apt packages, e.g. `clang-tidy` for lint, `zip libc6-dev` for release)
+
+## Composite action: `check-x86-64-baseline`
+
+`.github/actions/check-x86-64-baseline/action.yml` — used by `release.yml` (build, linux x64 targets, `build-dir: build/clang`) and `ci.yml` (build-test on ubuntu-latest, `build-dir: build/clang-test`).
+
+- Input: `build-dir` (CMake binary dir with `compile_commands.json` and the binaries)
+- Fails if any compile command drops `-march=x86-64`, any project object contains ymm/zmm instructions, or any linked `tunnelpp-server`/`tunnelpp-client` has a GNU property note requiring more than x86-64 baseline
 
 ## Composite action: `setup-vcpkg`
 
@@ -244,10 +255,10 @@ The root `npm` ecosystem ignores semver-major updates of `conventional-changelog
 
 - Checks out `microsoft/vcpkg` into `.vcpkg/`, pinned to the `builtin-baseline` commit of `vcpkg.json` (depth-1 fetch)
 - Bootstraps vcpkg (`.sh` on Linux/macOS, `.bat` on Windows)
-- Installs `mono` on Linux/macOS (needed to run `nuget.exe`)
+- Installs `mono` on Linux/macOS (needed to run `nuget.exe`): on Linux, `mono-devel ca-certificates-mono` from the official Mono repo (on ubuntu-26.04 `mono-complete` has unmet dependencies). No full `dist-upgrade` first: on GitHub runners it breaks dpkg (service postinsts without a systemd bus, e.g. php8.5-fpm) — the install stays guarded by `if`, so a failure only disables the NuGet cache instead of failing the job
 - Configures the vcpkg binary cache on a NuGet feed hosted on GitHub Packages
 - Uses `secrets.GITHUB_TOKEN` for authentication
-- Environment variables expected by the action: `VCPKG_ROOT`, `VCPKG_EXE`, `VCPKG_NUGET_FEED_URL` (set at the `env:` level in each workflow). `VCPKG_BINARY_SOURCES` is set by the action itself via `GITHUB_ENV` (NuGet cache where mono is installable, `clear` fallback on runners where the focal Mono packages have unmet dependencies, e.g. Ubuntu 26.04 — dependencies then build from source)
+- Environment variables expected by the action: `VCPKG_ROOT`, `VCPKG_EXE`, `VCPKG_NUGET_FEED_URL` (set at the `env:` level in each workflow). `VCPKG_BINARY_SOURCES` is set by the action itself via `GITHUB_ENV` (NuGet cache where mono is installable, `clear` fallback on runners where mono still cannot be installed — dependencies then build from source)
 
 ## Permissions
 

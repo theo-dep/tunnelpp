@@ -32,6 +32,11 @@ jobs:
 
       - name: Set up build tools (Ninja + Clang/LLVM)
         uses: ./.github/actions/setup-build-tools
+        with:
+          # The linux x64 job builds with the same baseline amd64 apt variant as the release
+          # (ubuntu-26.04 runners enable the amd64v3 variant, whose libc6-dev marks binaries
+          # x86-64-v3), so the baseline check below validates the exact release toolchain.
+          pin-amd64-baseline: ${{ matrix.os == 'ubuntu-latest' }}
 
       - name: Set up vcpkg (NuGet binary cache)
         uses: ./.github/actions/setup-vcpkg
@@ -46,6 +51,14 @@ jobs:
 
       - name: Test
         run: ctest --preset clang-test-debug --output-on-failure
+
+      # Same guard as the release build, so an ISA regression (image/archive change, dropped
+      # -march flag, AVX code) fails on the PR instead of blocking the release.
+      - name: Check x86-64 baseline (linux x64)
+        if: matrix.os == 'ubuntu-latest'
+        uses: ./.github/actions/check-x86-64-baseline
+        with:
+          build-dir: build/clang-test
 
   npm-wrapper:
     name: npm-wrapper (${{ matrix.os }})

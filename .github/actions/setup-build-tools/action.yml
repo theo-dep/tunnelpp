@@ -32,10 +32,20 @@ runs:
       shell: bash
       run: |
         # The amd64v3 libc6-dev on ubuntu-26.04 runners marks every linked binary x86-64-v3 via
-        # its crt1.o note: pin the baseline amd64 variant and reinstall the toolchain from it.
-        echo 'APT::Architecture-Variants "amd64";' | sudo tee /etc/apt/apt.conf.d/99-amd64-baseline
+        # its crt1.o note: clear the apt architecture-variant list and reinstall the toolchain from
+        # the baseline amd64 builds. "amd64" is NOT a valid APT::Architecture-Variants value (apt
+        # warns "Invalid value" and ignores it), so the list must be emptied with #clear — and the
+        # file must sort after the runner image config, otherwise the image's amd64v3 entry
+        # survives. The amd64 / amd64v3 builds share arch and version numbers, so without this
+        # apt fetches the amd64v3 package indexes and --reinstall just reinstalls the v3 .debs.
+        printf '#clear APT::Architecture-Variants;\n' | sudo tee /etc/apt/apt.conf.d/zz-amd64-baseline
         sudo apt-get update
-        sudo apt-get install -y --allow-downgrades --reinstall ninja-build clang ${{ inputs.extra-packages }}
+        # libc6-dev must be reinstalled explicitly (not only via extra-packages): the runner image
+        # ships the amd64v3 build preinstalled and apt would otherwise keep it (same version number).
+        sudo apt-get install -y --allow-downgrades --reinstall ninja-build clang libc6 libc6-dev libc-bin ${{ inputs.extra-packages }}
+        # Fail fast if the toolchain still ships a non-baseline crt1.o (e.g. a future image change).
+        # Anchored match: the v3 note line also contains the substring "x86-64-baseline".
+        readelf -nW /usr/lib/x86_64-linux-gnu/crt1.o | grep -qE 'x86 ISA needed: x86-64-baseline\s*$'
 
     - name: Install LLVM via chocolatey (Windows x64)
       if: runner.os == 'Windows' && runner.arch != 'ARM64'
