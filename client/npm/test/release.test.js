@@ -47,7 +47,12 @@ test("release workflow still packages assets with the expected naming scheme", (
   assert.match(releaseYml, /tunnelpp-client-\$TARGET\.tar\.gz/);
 });
 
-test("package.json os/cpu lists match the asset map (npm blocks install per os/cpu)", () => {
-  const combos = pkg.os.flatMap((os) => pkg.cpu.map((cpu) => `${os}-${cpu}`)).sort();
-  assert.deepEqual(Object.keys(assets).sort(), combos);
+test("package.json os/cpu lists cover the asset map (npm blocks install per os/cpu)", () => {
+  // os x cpu is a cross product: it may over-approximate (e.g. darwin-x64 once the
+  // macOS Intel runners are gone) but must never exclude a supported platform —
+  // install.js throws "unsupported platform" at install time for the extras.
+  const combos = new Set(pkg.os.flatMap((os) => pkg.cpu.map((cpu) => `${os}-${cpu}`)));
+  for (const key of Object.keys(assets)) {
+    assert.ok(combos.has(key), `npm os/cpu blocks install on supported platform ${key}`);
+  }
 });
