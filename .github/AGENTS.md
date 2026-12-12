@@ -21,6 +21,9 @@ Two jobs:
 
 - **build-test** — 3-OS matrix (`ubuntu-latest`, `windows-latest`, `macos-latest`)
   - Installs Ninja + Clang (Linux via apt, Windows via chocolatey (`choco install llvm`, LLVM 23+), macOS preinstalled)
+  - On `ubuntu-latest` (linux x64): `pin-amd64-baseline: true` so the job builds with the same
+    baseline amd64 apt variant as the release, then runs `check-x86-64-baseline` on
+    `build/clang-test` after `ctest` — an ISA regression fails on the PR, not at release time
   - Configures with the `clang-test` preset (tests + ASan/UBSan sanitizers)
   - Builds in Debug, runs `ctest`
   - `fail-fast: false`: a failure on one OS does not cancel the others
@@ -127,7 +130,8 @@ commit can contain the sha-256 manifest of the built assets):
   - On Linux, the job pins the baseline `amd64` apt variant before installing the toolchain: the
     ubuntu-26.04 runner enables the `amd64v3` variant, whose `libc6-dev` marks every linked binary
     x86-64-v3 via its `crt1.o` note (the linker merges GNU property notes)
-  - A `Check x86-64 baseline (linux x64)` step fails the linux x64 builds if a compile command drops
+  - A `Check x86-64 baseline (linux x64)` step (the shared `check-x86-64-baseline` action, also run
+    by `ci.yml` build-test) fails the linux x64 builds if a compile command drops
     `-march=x86-64`, a project object contains ymm/zmm code, or a linked binary's GNU property note
     (`readelf -nW`) requires more than the baseline — glibc refuses to start such binaries on CPUs
     without AVX2 even when the code itself is baseline
@@ -236,7 +240,14 @@ The root `npm` ecosystem ignores semver-major updates of `conventional-changelog
 `.github/actions/setup-build-tools/action.yml` — used by `ci.yml` (build-test + lint), `release.yml` (build), `coverage.yml` and `codeql.yml` (c-cpp).
 
 - Installs Ninja + Clang per OS: `apt` on Linux, `choco install llvm -y` on Windows (the preinstalled LLVM on `windows-latest` is too old for the MSVC STL — STL1000 requires Clang 22+), nothing on macOS (preinstalled)
-- Inputs: `pin-amd64-baseline` (release build: pins the baseline amd64 apt variant so ubuntu-26.04's amd64v3 libc6-dev does not mark binaries x86-64-v3), `extra-packages` (extra apt packages, e.g. `clang-tidy` for lint, `zip libc6-dev` for release)
+- Inputs: `pin-amd64-baseline` (release build and ci.yml build-test on ubuntu-latest: clears the apt architecture-variant list with `#clear` in a `zz-` file so ubuntu-26.04's amd64v3 libc6-dev does not mark binaries x86-64-v3 — `"amd64"` is not a valid variant value and is ignored by apt; then reinstalls the toolchain from the baseline amd64 builds and asserts `crt1.o` is baseline), `extra-packages` (extra apt packages, e.g. `clang-tidy` for lint, `zip libc6-dev` for release)
+
+## Composite action: `check-x86-64-baseline`
+
+`.github/actions/check-x86-64-baseline/action.yml` — used by `release.yml` (build, linux x64 targets, `build-dir: build/clang`) and `ci.yml` (build-test on ubuntu-latest, `build-dir: build/clang-test`).
+
+- Input: `build-dir` (CMake binary dir with `compile_commands.json` and the binaries)
+- Fails if any compile command drops `-march=x86-64`, any project object contains ymm/zmm instructions, or any linked `tunnelpp-server`/`tunnelpp-client` has a GNU property note requiring more than x86-64 baseline
 
 ## Composite action: `setup-vcpkg`
 
