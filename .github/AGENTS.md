@@ -7,8 +7,8 @@ workflows, composite actions, Dependabot configuration.
 
 | Workflow | File | Trigger | Purpose |
 |---|---|---|---|
-| CI | `workflows/ci.yml` | push to `main`, PR | Multi-OS build + tests, clang-tidy lint |
-| Coverage | `workflows/coverage.yml` | push to `main`, manual | LLVM coverage report (artifact) |
+| CI | `workflows/ci.yml` | PR, manual | Multi-OS build + tests, clang-tidy lint |
+| Coverage | `workflows/coverage.yml` | PR, manual | LLVM coverage report (artifact) |
 | Docs | `workflows/docs.yml` | push to `main` (path-filtered), manual | Build MkDocs and deploy GitHub Pages |
 | Release | `workflows/release.yml` | push to `main` | Semantic-release (conventional commits): binaries, npm package (GitHub Packages + npmjs), Docker image |
 | CodeQL | `workflows/codeql.yml` | push/PR to `main`, weekly | Code scanning (C++, JavaScript/TypeScript) |
@@ -31,7 +31,7 @@ Two jobs:
 
 ### Coverage (`coverage.yml`)
 
-- Linux only, manual or push to `main`
+- Linux only, on PR or manual (no `push: main` trigger: `main` is protected, only the semantic-release bot pushes to it)
 - Configures with `clang-test` + `-DTUNNELPP_BUILD_COVERAGE=ON` in `build/coverage`
 - Runs tests with `LLVM_PROFILE_FILE`, merges with `llvm-profdata`
 - Generates a text report (`llvm-cov report`) and HTML (`llvm-cov show`)
