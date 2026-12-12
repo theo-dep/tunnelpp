@@ -36,6 +36,12 @@ Two jobs:
 - Runs tests with `LLVM_PROFILE_FILE`, merges with `llvm-profdata`
 - Generates a text report (`llvm-cov report`) and HTML (`llvm-cov show`)
 - Excludes `vcpkg_installed/`, `/usr/`, `build/` from the report
+- **Coverage gate**: fails the job if the aggregate line coverage (column 10 of the TOTAL row of
+  `llvm-cov report`) is below `COVERAGE_GATE_MIN` (repo variable, default 80) — same role as
+  simple-video-cms's
+  `coverage gate`. GitHub's built-in "Restrict code coverage" rule is NOT used: it requires the
+  paid Code Quality product. Make the `Coverage / coverage` check a required status check in the
+  ruleset to block merging below the threshold
 - Uploads the `coverage-report` artifact (HTML + profdata)
 
 ### Docs (`docs.yml`)
