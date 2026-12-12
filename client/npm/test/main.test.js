@@ -5,6 +5,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const https = require("https");
@@ -12,6 +13,10 @@ const { PassThrough } = require("stream");
 
 const { assets, download, main } = require("../scripts/install.js");
 const { buildTarGz, buildZip, tmpdir } = require("./helpers");
+
+function sha256Of(buf) {
+  return crypto.createHash("sha256").update(buf).digest("hex");
+}
 
 function fakeResponse({ statusCode = 200, headers = {}, body = Buffer.alloc(0) }) {
   const res = new PassThrough();
@@ -116,10 +121,12 @@ test("main downloads, extracts and installs the asset for the current platform",
   assert.ok(asset, `no asset mapped for ${key}`);
   const vendorDir = path.join(tmpdir(), "vendor");
   const content = Buffer.from(`fake ${key} binary`);
-  const stub = stubHttps(() => fakeResponse({ body: buildAsset(platform, content) }));
+  const archive = buildAsset(platform, content);
+  const manifest = { [asset]: sha256Of(archive) };
+  const stub = stubHttps(() => fakeResponse({ body: archive }));
   try {
-    await main({ vendorDir });
-    await main({ vendorDir }); // idempotent: no second download
+    await main({ vendorDir, manifest });
+    await main({ vendorDir, manifest }); // idempotent: no second download
   } finally {
     stub.restore();
   }
@@ -139,9 +146,11 @@ test("main installs the win32 .zip asset as tunnelpp-client.exe (issue #27)", as
   await withPlatform("win32", "x64", async () => {
     const vendorDir = path.join(tmpdir(), "vendor");
     const content = Buffer.from("fake win32 binary");
-    const stub = stubHttps(() => fakeResponse({ body: buildAsset("win32", content) }));
+    const archive = buildAsset("win32", content);
+    const manifest = { "tunnelpp-client-win32-x64.zip": sha256Of(archive) };
+    const stub = stubHttps(() => fakeResponse({ body: archive }));
     try {
-      await main({ vendorDir });
+      await main({ vendorDir, manifest });
     } finally {
       stub.restore();
     }
@@ -169,6 +178,52 @@ test("main rejects when the release asset does not exist (HTTP 404)", async () =
     await assert.rejects(
       main({ vendorDir: path.join(tmpdir(), "vendor") }),
       /HTTP 404/,
+    );
+  } finally {
+    stub.restore();
+  }
+});
+
+test("main rejects when the downloaded asset fails the sha-256 check", async () => {
+  const key = `${process.platform}-${process.arch}`;
+  const asset = assets[key];
+  const archive = buildAsset(process.platform, Buffer.from("real content"));
+  const manifest = { [asset]: sha256Of(Buffer.from("other content")) };
+  const stub = stubHttps(() => fakeResponse({ body: archive }));
+  try {
+    await assert.rejects(
+      main({ vendorDir: path.join(tmpdir(), "vendor"), manifest }),
+      new RegExp(`sha-256 mismatch for ${asset}`),
+    );
+  } finally {
+    stub.restore();
+  }
+});
+
+test("main removes the downloaded archive even when the sha-256 check fails", async () => {
+  const key = `${process.platform}-${process.arch}`;
+  const asset = assets[key];
+  const vendorDir = path.join(tmpdir(), "vendor");
+  const archive = buildAsset(process.platform, Buffer.from("real content"));
+  const manifest = { [asset]: sha256Of(Buffer.from("other content")) };
+  const stub = stubHttps(() => fakeResponse({ body: archive }));
+  try {
+    await assert.rejects(
+      main({ vendorDir, manifest }),
+      new RegExp(`sha-256 mismatch for ${asset}`),
+    );
+  } finally {
+    stub.restore();
+  }
+  assert.ok(!fs.existsSync(path.join(vendorDir, asset)), "archive must be removed even on verification failure");
+});
+
+test("main rejects when the asset has no entry in the integrity manifest", async () => {
+  const stub = stubHttps(() => fakeResponse({ body: Buffer.from("x") }));
+  try {
+    await assert.rejects(
+      main({ vendorDir: path.join(tmpdir(), "vendor"), manifest: {} }),
+      /no sha-256 entry in the integrity manifest/,
     );
   } finally {
     stub.restore();

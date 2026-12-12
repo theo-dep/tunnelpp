@@ -8,11 +8,13 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
 const { assets, download, extract } = require("../scripts/install.js");
-const { tmpdir, resolveReleaseVersion } = require("./helpers");
+const { readManifest } = require("../scripts/read-manifest.js");
+const { tmpdir, resolveReleaseVersion, fetchText } = require("./helpers");
 
 const repoRoot = path.join(__dirname, "..", "..", "..");
 
@@ -35,6 +37,27 @@ test(
       fs.mkdirSync(vendorDir);
       await download(url, archivePath, 0);
       assert.ok(fs.statSync(archivePath).size > 0, "downloaded archive is empty");
+
+      // end-to-end integrity check: the sha-256 of the downloaded archive must match the
+      // manifest committed in the release tag (assets.txt). Only a missing manifest
+      // (releases predating this pipeline) skips the check — a mismatch must fail.
+      let manifestText = null;
+      try {
+        manifestText = await fetchText(
+          `https://raw.githubusercontent.com/${repo}/v${version}/client/npm/assets.txt`,
+        );
+      } catch {
+        console.log(`skip manifest check for v${version}: no assets.txt committed at this tag`);
+      }
+      if (manifestText !== null) {
+        const expected = readManifest(manifestText)[asset];
+        assert.ok(expected, `${asset} is not listed in assets.txt of v${version}`);
+        const actual = crypto
+          .createHash("sha256")
+          .update(fs.readFileSync(archivePath))
+          .digest("hex");
+        assert.equal(actual, expected, `sha-256 mismatch with the manifest of v${version}`);
+      }
 
       extract(archivePath, vendorDir);
       const binaryName =

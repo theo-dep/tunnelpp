@@ -1,3 +1,6 @@
+# File hooks run only at the pre-commit stage; hooks with an explicit
+# `stages:` (e.g. conventional-pre-commit) are unaffected.
+default_stages: [pre-commit]
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
